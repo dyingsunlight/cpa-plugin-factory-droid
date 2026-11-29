@@ -1,0 +1,9 @@
+build/
+dist/
+*.so
+*.dylib
+*.dll
+*.h
+*.zip
+checksums.txt
+.DS_Store
