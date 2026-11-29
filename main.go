@@ -68,56 +68,20 @@ import (
 	"unsafe"
 )
 
-// pluginFlavor and pluginVersion are injected at build time via -ldflags.
+// pluginVersion is injected at build time via -ldflags.
 var (
-	pluginFlavor  = "anthropic"
-	pluginVersion = "0.3.2"
+	pluginVersion = "0.4.0"
 )
 
 const (
 	abiVersion     uint32 = 1
 	schemaVersion  uint32 = 10
+	pluginID              = "factory-droid"
+	providerID            = "factory"
 	pluginAuthor          = "dyingsunlight"
 	pluginRepoURL         = "https://github.com/dyingsunlight/cpa-plugin-factory-droid"
 	factoryLogoURL        = "https://app.factory.ai/logo-180.png"
 )
-
-func providerIDForFlavor(flavor string) string {
-	return "factory-" + flavor
-}
-
-// formatsForFlavor lists the wire formats an executor accepts and produces. The
-// Responses executor declares both OpenAI's Responses format and the Codex
-// variant: a Responses client (Codex CLI) then passes through untranslated,
-// while an Anthropic client is translated into codex, the pair this repository
-// has request transformers for.
-func formatsForFlavor(flavor string) []string {
-	switch flavor {
-	case "anthropic":
-		return []string{"claude"}
-	case "responses":
-		return []string{"responses", "codex"}
-	case "chat":
-		return []string{"chat-completions"}
-	default:
-		return []string{"chat-completions"}
-	}
-}
-
-// adaptationFor maps the wire format a request arrived in to the adapter that
-// rewrites it. The upstream endpoint is the flavour's, so one executor serves
-// several client formats.
-func adaptationFor(format, flavor string) string {
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "claude", "anthropic":
-		return "anthropic"
-	case "responses", "openai-response", "openai-responses", "codex":
-		return "responses"
-	case "chat-completions", "openai", "openai-chat-completions":
-		return "chat"
-	}
-	return flavor
-}
 
 type rpcEnvelope struct {
 	OK     bool            `json:"ok"`
@@ -213,7 +177,7 @@ func dispatchMethod(method string, reqBytes []byte) ([]byte, bool) {
 	case "model.static", "model.for_auth":
 		return handleModels()
 	case "executor.identifier":
-		return okEnvelope(map[string]any{"identifier": providerIDForFlavor(pluginFlavor)})
+		return okEnvelope(map[string]any{"identifier": providerID})
 	case "executor.execute":
 		return handleExecute(reqBytes)
 	case "executor.execute_stream":
@@ -228,12 +192,11 @@ func dispatchMethod(method string, reqBytes []byte) ([]byte, bool) {
 }
 
 func handleRegister() ([]byte, bool) {
-	formats := formatsForFlavor(pluginFlavor)
-	isPrimary := pluginFlavor == "anthropic"
+	formats := supportedExecutorFormats()
 	caps := map[string]any{
 		"model_provider":          true,
-		"auth_provider":           isPrimary,
-		"quota_provider":          isPrimary,
+		"auth_provider":           true,
+		"quota_provider":          true,
 		"executor":                true,
 		"executor_model_scope":    "oauth",
 		"executor_input_formats":  formats,
@@ -242,7 +205,7 @@ func handleRegister() ([]byte, bool) {
 	return okEnvelope(map[string]any{
 		"schema_version": schemaVersion,
 		"metadata": map[string]any{
-			"Name":             providerIDForFlavor(pluginFlavor),
+			"Name":             pluginID,
 			"Version":          pluginVersion,
 			"Author":           pluginAuthor,
 			"GitHubRepository": pluginRepoURL,
@@ -255,10 +218,10 @@ func handleRegister() ([]byte, bool) {
 
 func handleAuthIdentifier() ([]byte, bool) {
 	return okEnvelope(map[string]any{
-		"identifier": "factory",
+		"identifier": providerID,
 		"entries": []map[string]any{
 			{
-				"identifier": "factory",
+				"identifier": providerID,
 				"name":       "Factory Droid",
 				"logo":       factoryLogoURL,
 			},
@@ -266,7 +229,7 @@ func handleAuthIdentifier() ([]byte, bool) {
 	})
 }
 
-func buildFlavorAuthRecords(fileName string, cfg factoryAuthFile, rawJSON []byte) []map[string]any {
+func buildAuthRecord(fileName string, cfg factoryAuthFile, rawJSON []byte) []map[string]any {
 	label := strings.TrimSpace(cfg.Label)
 	if label == "" {
 		if strings.EqualFold(strings.TrimSpace(cfg.Source), "keychain") {
@@ -287,21 +250,18 @@ func buildFlavorAuthRecords(fileName string, cfg factoryAuthFile, rawJSON []byte
 		nextRefresh = exp.Add(-tokenRefreshSkewWindow)
 	}
 
-	flavors := []string{"anthropic", "responses", "chat"}
-	auths := make([]map[string]any, 0, len(flavors))
-	for _, fl := range flavors {
-		prov := providerIDForFlavor(fl)
-		meta := map[string]any{
-			"type":           "factory",
-			"oauth_provider": "factory",
-			"source":         cfg.Source,
-		}
-		if strings.TrimSpace(cfg.Email) != "" {
-			meta["email"] = strings.TrimSpace(cfg.Email)
-		}
-		auths = append(auths, map[string]any{
-			"Provider":         prov,
-			"ID":               fileName + "#" + fl,
+	meta := map[string]any{
+		"type":           providerID,
+		"oauth_provider": providerID,
+		"source":         cfg.Source,
+	}
+	if strings.TrimSpace(cfg.Email) != "" {
+		meta["email"] = strings.TrimSpace(cfg.Email)
+	}
+	return []map[string]any{
+		{
+			"Provider":         providerID,
+			"ID":               fileName,
 			"FileName":         fileName,
 			"Label":            label,
 			"Prefix":           strings.TrimSpace(cfg.Prefix),
@@ -311,12 +271,10 @@ func buildFlavorAuthRecords(fileName string, cfg factoryAuthFile, rawJSON []byte
 			"NextRefreshAfter": nextRefresh,
 			"Metadata":         meta,
 			"Attributes": map[string]string{
-				"oauth_provider": "factory",
-				"factory_flavor": fl,
+				"oauth_provider": providerID,
 			},
-		})
+		},
 	}
-	return auths
 }
 
 func handleAuthParse(reqBytes []byte) ([]byte, bool) {
@@ -345,7 +303,7 @@ func handleAuthParse(reqBytes []byte) ([]byte, bool) {
 	}
 	return okEnvelope(map[string]any{
 		"Handled": true,
-		"Auths":   buildFlavorAuthRecords(fileName, cfg, req.RawJSON),
+		"Auths":   buildAuthRecord(fileName, cfg, req.RawJSON),
 	})
 }
 
@@ -444,7 +402,7 @@ func handleAuthLoginPoll(reqBytes []byte) ([]byte, bool) {
 
 	return okEnvelope(map[string]any{
 		"Status": "success",
-		"Auths":  buildFlavorAuthRecords(fileName, cfg, rawJSON),
+		"Auths":  buildAuthRecord(fileName, cfg, rawJSON),
 	})
 }
 
@@ -498,8 +456,8 @@ func handleAuthRefresh(reqBytes []byte) ([]byte, bool) {
 
 func handleModels() ([]byte, bool) {
 	return okEnvelope(map[string]any{
-		"Provider": providerIDForFlavor(pluginFlavor),
-		"Models":   pluginModelsForFlavor(pluginFlavor),
+		"Provider": providerID,
+		"Models":   allPluginModels(),
 	})
 }
 
@@ -555,9 +513,16 @@ func handleExecute(reqBytes []byte) ([]byte, bool) {
 		return errorEnvelope("invalid_request", err.Error(), http.StatusBadRequest), false
 	}
 	authCfg := parseAuthCfgFromExec(req)
-	upstreamModel, apiProvider := lookupAPIProvider(pluginFlavor, req.Model)
-	sessionID := conversationSessionID(req.Payload, req.Headers)
-	toolSet := toolSetOf(req.Payload)
+	flavor, upstreamModel, apiProvider, spec := resolveModelRoute(req.Model)
+	clientFormat := normalizeClientFormat(req.Format)
+	translatedPayload, needsRespTranslation, errTrans := translateInboundRequest(
+		clientFormat, flavor, upstreamModel, spec, req.Payload, req.Headers, false,
+	)
+	if errTrans != nil {
+		return errorEnvelope("request_scoped", errTrans.Error(), http.StatusBadRequest), false
+	}
+	sessionID := conversationSessionID(translatedPayload, req.Headers)
+	toolSet := toolSetOf(translatedPayload)
 	every := rememberedRenameInFull(toolSet)
 
 	var (
@@ -567,7 +532,7 @@ func handleExecute(reqBytes []byte) ([]byte, bool) {
 		err         error
 	)
 	for attempt := 0; attempt < 4; attempt++ {
-		prepared, err = prepareUpstreamBody(adaptationFor(req.Format, pluginFlavor), req.Payload, upstreamModel, false, every)
+		prepared, err = prepareUpstreamBody(flavor, translatedPayload, upstreamModel, false, every)
 		if err != nil {
 			return errorEnvelope("request_scoped", err.Error(), http.StatusBadRequest), false
 		}
@@ -576,8 +541,8 @@ func handleExecute(reqBytes []byte) ([]byte, bool) {
 			return errorEnvelope("authentication_error", errCred.Error(), http.StatusUnauthorized), false
 		}
 		persistRotatedAuthIfNeeded(req.AuthID, updatedCfg)
-		url := creds.BaseURL + endpointPathForFlavor(pluginFlavor)
-		headers := buildUpstreamHeaders(pluginFlavor, apiProvider, creds, sessionID, false)
+		url := creds.BaseURL + endpointPathForFlavor(flavor)
+		headers := buildUpstreamHeaders(flavor, apiProvider, creds, sessionID, false)
 		resp, err = hostHTTPDo(req.HostCallbackID, http.MethodPost, url, headers, prepared.Body)
 		if err != nil {
 			return errorEnvelope("transient_transport", err.Error(), http.StatusBadGateway), false
@@ -603,8 +568,10 @@ func handleExecute(reqBytes []byte) ([]byte, bool) {
 		rememberRenameInFull(toolSet)
 	}
 
-	payloadOut := restoreResponseToolNames(prepared, resp.Body, adaptationFor(req.Format, pluginFlavor))
-	if pluginFlavor == "responses" && strings.EqualFold(strings.TrimSpace(req.Format), "codex") {
+	payloadOut := restoreResponseToolNames(prepared, resp.Body, flavor)
+	if needsRespTranslation {
+		payloadOut = translateNonStreamResponse(clientFormat, flavor, req.Model, req.Payload, prepared.Body, payloadOut)
+	} else if flavor == "responses" && strings.EqualFold(strings.TrimSpace(req.Format), "codex") {
 		// The codex output parser expects a response event, not a bare body.
 		payloadOut = wrapCodexNonStreamResponse(payloadOut)
 	}
@@ -621,9 +588,16 @@ func handleExecuteStream(reqBytes []byte) ([]byte, bool) {
 		return errorEnvelope("invalid_request", err.Error(), http.StatusBadRequest), false
 	}
 	authCfg := parseAuthCfgFromExec(req)
-	upstreamModel, apiProvider := lookupAPIProvider(pluginFlavor, req.Model)
-	sessionID := conversationSessionID(req.Payload, req.Headers)
-	toolSet := toolSetOf(req.Payload)
+	flavor, upstreamModel, apiProvider, spec := resolveModelRoute(req.Model)
+	clientFormat := normalizeClientFormat(req.Format)
+	translatedPayload, needsRespTranslation, errTrans := translateInboundRequest(
+		clientFormat, flavor, upstreamModel, spec, req.Payload, req.Headers, true,
+	)
+	if errTrans != nil {
+		return errorEnvelope("request_scoped", errTrans.Error(), http.StatusBadRequest), false
+	}
+	sessionID := conversationSessionID(translatedPayload, req.Headers)
+	toolSet := toolSetOf(translatedPayload)
 	every := rememberedRenameInFull(toolSet)
 
 	var (
@@ -634,7 +608,7 @@ func handleExecuteStream(reqBytes []byte) ([]byte, bool) {
 		err         error
 	)
 	for attempt := 0; attempt < 4; attempt++ {
-		prepared, err = prepareUpstreamBody(adaptationFor(req.Format, pluginFlavor), req.Payload, upstreamModel, true, every)
+		prepared, err = prepareUpstreamBody(flavor, translatedPayload, upstreamModel, true, every)
 		if err != nil {
 			return errorEnvelope("request_scoped", err.Error(), http.StatusBadRequest), false
 		}
@@ -643,8 +617,8 @@ func handleExecuteStream(reqBytes []byte) ([]byte, bool) {
 			return errorEnvelope("authentication_error", errCred.Error(), http.StatusUnauthorized), false
 		}
 		persistRotatedAuthIfNeeded(req.AuthID, updatedCfg)
-		url := creds.BaseURL + endpointPathForFlavor(pluginFlavor)
-		headers := buildUpstreamHeaders(pluginFlavor, apiProvider, creds, sessionID, true)
+		url := creds.BaseURL + endpointPathForFlavor(flavor)
+		headers := buildUpstreamHeaders(flavor, apiProvider, creds, sessionID, true)
 		streamResp, err = hostHTTPDoStream(req.HostCallbackID, http.MethodPost, url, headers, prepared.Body)
 		if err != nil {
 			return errorEnvelope("transient_transport", err.Error(), http.StatusBadGateway), false
@@ -678,26 +652,41 @@ func handleExecuteStream(reqBytes []byte) ([]byte, bool) {
 	if len(prepared.Aliases) > 0 || len(prepared.Wrapped) > 0 {
 		rewriter = newStreamRewriter(prepared.Aliases, prepared.Wrapped)
 	}
-	go relayHostHTTPStream(streamResp.StreamID, req.StreamID, rewriter)
+	var translator *streamTranslator
+	if needsRespTranslation {
+		translator = newStreamTranslator(clientFormat, flavor, req.Model, req.Payload, prepared.Body)
+	}
+	go relayHostHTTPStream(streamResp.StreamID, req.StreamID, rewriter, translator)
 
 	return okEnvelope(map[string]any{
 		"headers": http.Header{"Content-Type": {"text/event-stream"}},
 	})
 }
 
-func relayHostHTTPStream(httpStreamID, pluginStreamID string, rewriter *streamRewriter) {
+func relayHostHTTPStream(httpStreamID, pluginStreamID string, rewriter *streamRewriter, translator *streamTranslator) {
 	var streamErr string
 	var pending []byte
 	emitLine := func(line []byte) error {
 		dumpStream(os.Getenv("FACTORY_ADAPT_DUMP_DIR"), pluginStreamID, line)
 		return hostStreamEmit(pluginStreamID, line)
 	}
-	emit := func(line []byte) error {
-		if rewriter == nil {
+	emitTranslated := func(line []byte) error {
+		if translator == nil {
 			return emitLine(line)
 		}
-		for _, out := range rewriter.line(line) {
+		for _, out := range translator.line(line) {
 			if errEmit := emitLine(out); errEmit != nil {
+				return errEmit
+			}
+		}
+		return nil
+	}
+	emit := func(line []byte) error {
+		if rewriter == nil {
+			return emitTranslated(line)
+		}
+		for _, out := range rewriter.line(line) {
+			if errEmit := emitTranslated(out); errEmit != nil {
 				return errEmit
 			}
 		}
@@ -743,6 +732,11 @@ func relayHostHTTPStream(httpStreamID, pluginStreamID string, rewriter *streamRe
 			if len(pending) > 0 {
 				_ = emit(bytes.Clone(pending))
 				pending = nil
+			}
+			if translator != nil {
+				for _, out := range translator.finish() {
+					_ = emitLine(out)
+				}
 			}
 			break
 		}

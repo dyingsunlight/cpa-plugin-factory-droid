@@ -1,16 +1,16 @@
 # cpa-plugin-factory-droid
 
-Zero-intrusion [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) dynamic library plugins that expose **Factory Droid** accounts and API keys through standard OpenAI (`/v1/chat/completions`, `/v1/responses`), Anthropic (`/v1/messages`), and Gemini (`/v1beta/...`) APIs — integrating natively with CLIProxyAPI's built-in **OAuth Login** and **Quota Management** pages.
+Zero-intrusion [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) dynamic library plugin (`factory-droid`) that exposes **Factory Droid** accounts and API keys through standard OpenAI (`/v1/chat/completions`, `/v1/responses`), Anthropic (`/v1/messages`), and Gemini (`/v1beta/...`) APIs — integrating natively with CLIProxyAPI's built-in **OAuth Login** and **Quota Management** pages.
 
 ## Architecture
 
-One Go codebase builds three lightweight `.so` / `.dylib` plugin flavors so CLIProxyAPI's built-in protocol translators handle cross-protocol translation automatically:
+A single unified `.so` / `.dylib` plugin (`factory-droid`, provider `factory`) handles OAuth login, Quota tracking, client adaptation, and all 58 `factory/*` models under one credential card. Same-protocol requests pass through zero-loss, while cross-protocol requests are translated automatically via CLIProxyAPI's public `sdk/translator/builtin` registry:
 
-| Plugin ID | Role | Upstream Endpoint | Example Models (`factory/*`) |
-| --- | --- | --- | --- |
-| `factory-anthropic` | **Core** (Auth Provider + WorkOS OAuth + Quota Provider + Claude Executor) | `/api/llm/a/v1/messages` | `factory/claude-opus-5-5`, `factory/claude-sonnet-4-6`, `factory/claude-haiku-4-5-20251001` |
-| `factory-responses` | OpenAI / xAI Responses Executor | `/api/llm/o/v1/responses` | `factory/gpt-6.1-sol`, `factory/gpt-5.4`, `factory/grok-4.7` |
-| `factory-chat` | Chat Completions Executor | `/api/llm/o/v1/chat/completions` | `factory/glm-5.3`, `factory/kimi-k3`, `factory/gemini-3.8-flash`, `factory/deepseek-v4.1-flash` |
+| Model Family | Upstream Endpoint | Example Models (`factory/*`) |
+| --- | --- | --- |
+| Claude | `/api/llm/a/v1/messages` | `factory/claude-opus-5-5`, `factory/claude-sonnet-4-6`, `factory/claude-haiku-4-5-20251001` |
+| OpenAI GPT & xAI Grok | `/api/llm/o/v1/responses` | `factory/gpt-6.1-sol`, `factory/gpt-5.4`, `factory/grok-4.7` |
+| GLM / Kimi / Gemini / MiniMax / DeepSeek / Qwen / Mistral | `/api/llm/o/v1/chat/completions` | `factory/glm-5.3`, `factory/kimi-k3`, `factory/gemini-4-neon`, `factory/deepseek-v4.1-flash` |
 
 ## Client adaptation (Claude Code, Codex, pi, omp, dsh)
 
@@ -61,13 +61,7 @@ like droid's goes through byte for byte.
 
 ### Wire formats
 
-`factory-responses` declares **both** `responses` and `codex` as its input and
-output formats. A Responses client (Codex CLI) then passes through untranslated,
-while an Anthropic client is translated into `codex` — the pair CLIProxyAPI has
-request transformers for. Declaring only `codex` leaves a Responses client with an
-empty stream, and only `responses` makes Anthropic clients unsupported. The
-executor adapts to whichever format the request arrives in, so all three plugins
-serve native and translated clients.
+`factory-droid` accepts `claude`, `openai-response`, `openai`, `gemini`, and `interactions` directly, passing matching requests through unchanged and translating cross-protocol requests in-plugin via `sdk/translator/builtin` so every client (Claude Code, Codex CLI, OpenAI SDK, Gemini CLI) can call any `factory/*` model through one credential.
 
 ### Debugging a refusal
 
@@ -100,10 +94,8 @@ plugins:
     - "https://raw.githubusercontent.com/dyingsunlight/cpa-plugin-factory-droid/main/registry.json"
 ```
 
-2. Open CLIProxyAPI Management WebUI → **Plugins** → **Plugin Store** and install:
-   - `factory-anthropic` (required)
-   - `factory-responses` (optional, for GPT / Grok models)
-   - `factory-chat` (optional, for GLM / Kimi / Gemini / MiniMax / DeepSeek models)
+2. Open CLIProxyAPI Management WebUI → **Plugins** → **Plugin Store** and install **`factory-droid`**.
+   (If upgrading from `v0.3.x`, uninstall the legacy `factory-anthropic`, `factory-responses`, and `factory-chat` plugins first — your existing `auths/factory*.json` files are picked up automatically.)
 
 ## Login & Quota Management
 

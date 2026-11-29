@@ -134,59 +134,63 @@ var chatModels = []modelSpec{
 	{ID: "gemini-2.5-flash", DisplayName: "Factory / Gemini 2.5 Flash", OwnedBy: "google", APIProvider: "google", ContextLength: 1000000, MaxCompletionTokens: 65536},
 }
 
-func modelsForFlavor(flavor string) []modelSpec {
-	switch flavor {
-	case "anthropic":
-		return anthropicModels
-	case "responses":
-		return responsesModels
-	case "chat":
-		return chatModels
-	default:
-		return nil
-	}
-}
-
-func pluginModelsForFlavor(flavor string) []pluginModelInfo {
-	specs := modelsForFlavor(flavor)
-	out := make([]pluginModelInfo, 0, len(specs))
-	providerID := providerIDForFlavor(flavor)
-	for _, s := range specs {
-		out = append(out, pluginModelInfo{
-			ID:                  modelPrefix + s.ID,
-			Object:              "model",
-			Created:             1764400000,
-			OwnedBy:             s.OwnedBy,
-			Type:                providerID,
-			DisplayName:         s.DisplayName,
-			Name:                s.ID,
-			ContextLength:       s.ContextLength,
-			MaxCompletionTokens: s.MaxCompletionTokens,
-			Thinking:            s.Thinking,
-		})
+func allPluginModels() []pluginModelInfo {
+	total := len(anthropicModels) + len(responsesModels) + len(chatModels)
+	out := make([]pluginModelInfo, 0, total)
+	for _, specs := range [][]modelSpec{anthropicModels, responsesModels, chatModels} {
+		for _, s := range specs {
+			out = append(out, pluginModelInfo{
+				ID:                  modelPrefix + s.ID,
+				Object:              "model",
+				Created:             1764400000,
+				OwnedBy:             s.OwnedBy,
+				Type:                providerID,
+				DisplayName:         s.DisplayName,
+				Name:                s.ID,
+				ContextLength:       s.ContextLength,
+				MaxCompletionTokens: s.MaxCompletionTokens,
+				Thinking:            s.Thinking,
+			})
+		}
 	}
 	return out
 }
 
-func lookupAPIProvider(flavor, rawModel string) (upstreamModel string, apiProvider string) {
+// resolveModelRoute maps a requested model ID (with or without the "factory/"
+// prefix) to the upstream Factory flavor ("anthropic", "responses", or "chat"),
+// bare upstream model name, Factory x-api-provider header value, and catalog
+// spec (nil for unknown future models).
+func resolveModelRoute(rawModel string) (flavor string, upstreamModel string, apiProvider string, spec *modelSpec) {
 	upstreamModel = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rawModel), modelPrefix))
-	for _, s := range modelsForFlavor(flavor) {
-		if strings.EqualFold(s.ID, upstreamModel) {
-			return s.ID, s.APIProvider
+	for i := range anthropicModels {
+		if strings.EqualFold(anthropicModels[i].ID, upstreamModel) {
+			return "anthropic", anthropicModels[i].ID, anthropicModels[i].APIProvider, &anthropicModels[i]
 		}
 	}
-	switch flavor {
-	case "anthropic":
-		return upstreamModel, "anthropic"
-	case "responses":
-		if strings.HasPrefix(strings.ToLower(upstreamModel), "grok") {
-			return upstreamModel, "xai"
+	for i := range responsesModels {
+		if strings.EqualFold(responsesModels[i].ID, upstreamModel) {
+			return "responses", responsesModels[i].ID, responsesModels[i].APIProvider, &responsesModels[i]
 		}
-		return upstreamModel, "openai"
+	}
+	for i := range chatModels {
+		if strings.EqualFold(chatModels[i].ID, upstreamModel) {
+			return "chat", chatModels[i].ID, chatModels[i].APIProvider, &chatModels[i]
+		}
+	}
+
+	lower := strings.ToLower(upstreamModel)
+	switch {
+	case strings.HasPrefix(lower, "claude"):
+		return "anthropic", upstreamModel, "anthropic", nil
+	case strings.HasPrefix(lower, "gpt"), strings.HasPrefix(lower, "o1"), strings.HasPrefix(lower, "o3"), strings.HasPrefix(lower, "o4"):
+		return "responses", upstreamModel, "openai", nil
+	case strings.HasPrefix(lower, "grok"):
+		return "responses", upstreamModel, "xai", nil
+	case strings.HasPrefix(lower, "gemini"):
+		return "chat", upstreamModel, "google", nil
+	case strings.HasPrefix(lower, "mistral"):
+		return "chat", upstreamModel, "mistral", nil
 	default:
-		if strings.HasPrefix(strings.ToLower(upstreamModel), "gemini") {
-			return upstreamModel, "google"
-		}
-		return upstreamModel, "fireworks"
+		return "chat", upstreamModel, "fireworks", nil
 	}
 }

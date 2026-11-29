@@ -9,13 +9,13 @@ import (
 
 func handleQuotaIdentifier() ([]byte, bool) {
 	return okEnvelope(map[string]any{
-		"identifier": "factory-anthropic",
+		"identifier": providerID,
 	})
 }
 
 func handleQuotaDescribe() ([]byte, bool) {
 	return okEnvelope(map[string]any{
-		"supported_providers": []string{"factory-anthropic", "factory"},
+		"supported_providers": []string{providerID, "factory-anthropic"},
 		"display_name":        "Factory Droid",
 		"supports_reset":      false,
 	})
