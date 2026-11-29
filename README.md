@@ -1,90 +1,16 @@
 # cpa-plugin-factory-droid
 
-Zero-intrusion [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) dynamic library plugin (`factory-droid`) that exposes **Factory Droid** accounts and API keys through standard OpenAI (`/v1/chat/completions`, `/v1/responses`), Anthropic (`/v1/messages`), and Gemini (`/v1beta/...`) APIs — integrating natively with CLIProxyAPI's built-in **OAuth Login** and **Quota Management** pages.
+简体中文 | [English](./README_EN.md)
 
-## Architecture
+面向 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) 的 **Factory Droid** 插件，单个插件即可接入 Factory Droid 订阅账号或 API Key，通过标准的 OpenAI（`/v1/chat/completions`、`/v1/responses`）、Anthropic（`/v1/messages`）和 Gemini（`/v1beta/...`）接口调用全部 `factory/*` 模型，并原生支持管理面板的 **OAuth 登录**与**额度查询**。
 
-A single unified `.so` / `.dylib` plugin (`factory-droid`, provider `factory`) handles OAuth login, Quota tracking, client adaptation, and all 58 `factory/*` models under one credential card. Same-protocol requests pass through zero-loss, while cross-protocol requests are translated automatically via CLIProxyAPI's public `sdk/translator/builtin` registry:
+提供 Linux / macOS / Windows 的 `amd64` 与 `arm64` 预编译产物，支持 Claude Code、Codex CLI、OpenAI / Anthropic / Gemini 等常见客户端。
 
-| Model Family | Upstream Endpoint | Example Models (`factory/*`) |
-| --- | --- | --- |
-| Claude | `/api/llm/a/v1/messages` | `factory/claude-opus-5-5`, `factory/claude-sonnet-4-6`, `factory/claude-haiku-4-5-20251001` |
-| OpenAI GPT & xAI Grok | `/api/llm/o/v1/responses` | `factory/gpt-6.1-sol`, `factory/gpt-5.4`, `factory/grok-4.7` |
-| GLM / Kimi / Gemini / MiniMax / DeepSeek / Qwen / Mistral | `/api/llm/o/v1/chat/completions` | `factory/glm-5.3`, `factory/kimi-k3`, `factory/gemini-4-neon`, `factory/deepseek-v4.1-flash` |
+## 如何使用
 
-## Client adaptation (Claude Code, Codex, pi, omp, dsh)
+### 1. 通过插件商店安装
 
-Factory only accepts its own client's requests: a request that still carries
-another agent's fixed metadata — its identity line, environment paragraph,
-model line, compaction summary, skills list, or a tool the policy check happens
-to refuse by name — is answered `403 content_policy_rejected`, and the check
-reads the whole conversation, so one such fragment keeps the session refused.
-This plugin rewrites exactly that fixed metadata and leaves the caller's
-instructions, history, file contents and tool arguments as they are, following
-[magpie's Factory plugin](https://github.com/magpie-community/plugins/tree/main/packages/factory)
-(measured against Factory's live upstream on 2026-11-29):
-
-- **droid preamble first** — every request opens with `You are Droid, an AI
-  software engineering agent built by Factory.`, as droid's own requests do.
-- **Identity lines** — Claude Code's (`…Anthropic's official CLI for Claude.`,
-  the Agent SDK variants), pi's, omp's, dsh's and Codex's fixed openings are
-  replaced with plain text.
-- **Generated context** — the `# Environment` paragraph, `You are powered by the
-  model …` line (including the bullet form Claude Code uses), the skills list's
-  `update-config` entry, the `(user's private global instructions …)` phrase and
-  the fast-mode note are rewritten; the values in them stay.
-- **Compaction and restore turns** — the summary header, restored file notes,
-  Read-tool reminders, invoked-skills reminders and changed-file attachments are
-  adapted block by block, so a long Claude Code session keeps working after
-  `/compact` (the `content_policy_rejected`-after-compaction bug).
-- **Tool names** — Factory refuses some declared tool names outright (`Bash`,
-  `Write`, `Agent`, `NotebookEdit`, `EnterPlanMode`, …). A refused tool goes out
-  under droid's own name for the job (`Bash` → `Execute`, `Write` → `Create`,
-  `Agent` → `Task`) or a salted alias, and the reply is mapped back so the
-  client sees its own names. If Factory refuses a name the alias table does not
-  know yet (its list moves), the request is retried once with every tool
-  renamed, and that tool set is remembered.
-- **Tool schemas** — a schema with `anyOf`/`oneOf`/`allOf` at its root (which
-  Factory rejects with HTTP 400) is wrapped under a single `arguments`
-  property and unwrapped in the reply, streaming included.
-- **Transport details** — `context_management` is removed (Factory rejects it),
-  Claude Code's tool-search declarations are turned off (the tools are declared
-  in full), text quoted from refused phrases is JSON-encoded losslessly rather
-  than deleted, and the `x-session-id` is stable per conversation so Factory's
-  prompt cache holds.
-- **Thinking** — Claude 5.x and Fable models are declared adaptive-only in the
-  model list, so CLIProxyAPI sends `thinking.type=adaptive` + `output_config.effort`
-  instead of a `budget_tokens`/"enabled" pair Factory rejects.
-
-Standard Anthropic clients still work unchanged: a request that already looks
-like droid's goes through byte for byte.
-
-### Wire formats
-
-`factory-droid` accepts `claude`, `openai-response`, `openai`, `gemini`, and `interactions` directly, passing matching requests through unchanged and translating cross-protocol requests in-plugin via `sdk/translator/builtin` so every client (Claude Code, Codex CLI, OpenAI SDK, Gemini CLI) can call any `factory/*` model through one credential.
-
-### Debugging a refusal
-
-`FACTORY_ADAPT_DUMP_DIR=<dir>` makes the plugin write every request as it
-arrives (`payload-*.json`), as it is sent (`body-*.json`), and every line it
-relays to the host (`stream-<id>.log`), so a refusal or a dropped stream can be
-read back. Offline, the same adaptation is one command:
-
-```bash
-FACTORY_IN=capture.json FACTORY_OUT=/tmp/adapted.json FACTORY_FLAVOR=anthropic go test -run TestAdaptFile -v .
-```
-
-### Tests
-
-`go test ./...` runs the adaptation suites: real captured Claude Code 2.1.72
-requests for all three routes (`testdata/`), the post-compaction restore turn,
-and the phrase/tool-rename/schema-wrapping cases that Factory's check is known to
-refuse. Every `testdata/` request is a captured client body, not a
-reconstruction.
-
-## Install via CLIProxyAPI Plugin Store
-
-1. In CLIProxyAPI `config.yaml`, enable plugins and add this repository's `registry.json` as a custom store source:
+在 CLIProxyAPI 的 `config.yaml` 中启用插件并添加本仓库的商店源：
 
 ```yaml
 plugins:
@@ -94,21 +20,44 @@ plugins:
     - "https://raw.githubusercontent.com/dyingsunlight/cpa-plugin-factory-droid/main/registry.json"
 ```
 
-2. Open CLIProxyAPI Management WebUI → **Plugins** → **Plugin Store** and install **`factory-droid`**.
-   (If upgrading from `v0.3.x`, uninstall the legacy `factory-anthropic`, `factory-responses`, and `factory-chat` plugins first — your existing `auths/factory*.json` files are picked up automatically.)
+打开 CLIProxyAPI 管理面板 → **插件** → **插件商店**，安装 **`factory-droid`** 即可。
 
-## Login & Quota Management
+> 如果此前安装过旧版拆分的 `factory-anthropic` / `factory-responses` / `factory-chat`，卸载旧插件后直接安装 `factory-droid` 即可，已有认证文件会自动沿用，无需重新登录。
 
-- **Native OAuth Login**: Open CLIProxyAPI Management WebUI → **OAuth Login** → **Factory Droid**, click Start Login, and confirm the WorkOS device link in your browser. Credentials (`orgId`, `premBaseHostV2`, and rotating WorkOS tokens) are saved and refreshed automatically across all three model flavors.
-- **Native Quota Management**: Open CLIProxyAPI Management WebUI → **Quota Management** to view live Factory Droid usage limits (**Standard** and **Droid Core** 5h / Weekly / Monthly windows, reset times, subscription status, and Extra Usage balance) fetched from `GET https://api.factory.ai/api/billing/limits`.
+### 2. 登录与查看额度
 
-## Building Locally
+- **OAuth 登录**：管理面板 → **OAuth 登录** → 选择 **Factory Droid**，打开授权链接完成登录。Token 会自动保存与续期。
+- **静态 API Key**：也可在 `auths/` 下手动添加凭据文件（或通过管理面板上传）：
+  ```json
+  {
+    "type": "factory",
+    "api_key": "fk-your-api-key",
+    "base_url": "https://api.factory.ai",
+    "label": "Factory API Key"
+  }
+  ```
+- **额度查看**：在管理面板的 **认证文件** 卡片或 **额度管理** 页面可直接查看 `Standard` 与 `Droid Core` 额度及重置时间。
 
-Requires Go 1.26+ with CGO enabled:
+### 3. 调用模型
 
-```bash
-chmod +x build.sh
-./build.sh ./dist
-```
+所有模型统一带 `factory/` 前缀，避免与原生提供商冲突，常见示例：
 
-Prebuilt releases for `linux/amd64`, `linux/arm64` (Debian Bookworm glibc 2.36+), `darwin/amd64`, `darwin/arm64`, `windows/amd64`, and `windows/arm64` are published automatically on `v*` git tags via GitHub Actions.
+- Claude：`factory/claude-opus-5-5`、`factory/claude-sonnet-5-5`、`factory/claude-opus-4-6`、`factory/claude-sonnet-4-6`
+- OpenAI / xAI：`factory/gpt-6.2-sol`、`factory/gpt-6.1-sol`、`factory/gpt-5.4`、`factory/grok-4.7`
+- 其他模型：`factory/glm-5.3`、`factory/kimi-k3`、`factory/gemini-4-neon`、`factory/deepseek-v4.1-flash`、`factory/minimax-m3`、`factory/qwen3.8-max`
+
+完整模型列表可在客户端请求 `/v1/models` 或在管理面板点击卡片的「模型」查看。
+
+## 实现参考
+
+本插件的请求适配与客户端兼容方式参考自 [magpie 的 Factory 插件实现](https://github.com/magpie-community/plugins/tree/main/packages/factory)，跨协议转换直接复用 CLIProxyAPI 官方公开的 `sdk/translator/builtin`。
+
+## 风险提示
+
+- **非官方项目**：本插件与 Factory 官方无任何关联，依赖非公开的客户端接口与协议行为。
+- **稳定性与兼容性风险**：Factory 随时可能调整接口、模型列表或策略校验规则，这可能导致请求返回 `403 content_policy_rejected` 等错误，或导致插件部分/全部功能失效。
+- **账号与合规风险**：通过第三方代理或非官方客户端使用 Factory 订阅额度可能违反 Factory 的服务条款（ToS），存在被限流、拒绝服务甚至封禁账号的风险。请在充分了解上述风险的前提下谨慎使用，相关后果需由使用者自行承担。
+
+## 许可证
+
+[MIT](./LICENSE)
