@@ -25,6 +25,7 @@ const (
 	workosAuthEndpoint            = "https://api.workos.com/user_management/authenticate"
 	workosDeviceAuthorizeEndpoint = "https://api.workos.com/user_management/authorize/device"
 	factoryWhoamiEndpoint         = "https://api.factory.ai/api/cli/whoami"
+	factoryBillingLimitsEndpoint  = "https://api.factory.ai/api/billing/limits"
 	workosProdClientID            = "client_01HNM792M5G5G1A2THWPXKFMXB"
 	keychainServiceName           = "Factory CLI"
 	keychainAccountName           = "auth-encryption-key-security-cli"
@@ -34,20 +35,21 @@ const (
 
 // factoryAuthFile is the JSON structure stored in auths/factory*.json.
 type factoryAuthFile struct {
-	Type         string `json:"type"`
-	Source       string `json:"source,omitempty"`        // "keychain" to sync with ~/.factory/auth.v2.loginkeychain
-	KeychainPath string `json:"keychain_path,omitempty"` // optional custom path override
-	APIKey       string `json:"api_key,omitempty"`       // static fk-... key
-	AccessToken  string `json:"access_token,omitempty"`  // standalone WorkOS JWT
-	RefreshToken string `json:"refresh_token,omitempty"` // standalone WorkOS refresh token
-	OrgID        string `json:"org_id,omitempty"`        // optional X-Factory-Org-Id
-	BaseURL      string `json:"base_url,omitempty"`      // optional override (e.g. https://prem.factory.ai)
-	Label        string `json:"label,omitempty"`
-	Email        string `json:"email,omitempty"`
-	UserID       string `json:"user_id,omitempty"`
-	Prefix       string `json:"prefix,omitempty"`
-	ProxyURL     string `json:"proxy_url,omitempty"`
-	Disabled     bool   `json:"disabled,omitempty"`
+	Type          string `json:"type"`
+	OAuthProvider string `json:"oauth_provider,omitempty"`
+	Source        string `json:"source,omitempty"`        // "keychain" to sync with ~/.factory/auth.v2.loginkeychain
+	KeychainPath  string `json:"keychain_path,omitempty"` // optional custom path override
+	APIKey        string `json:"api_key,omitempty"`       // static fk-... key
+	AccessToken   string `json:"access_token,omitempty"`  // standalone WorkOS JWT
+	RefreshToken  string `json:"refresh_token,omitempty"` // standalone WorkOS refresh token
+	OrgID         string `json:"org_id,omitempty"`        // optional X-Factory-Org-Id
+	BaseURL       string `json:"base_url,omitempty"`      // optional override (e.g. https://prem.factory.ai)
+	Label         string `json:"label,omitempty"`
+	Email         string `json:"email,omitempty"`
+	UserID        string `json:"user_id,omitempty"`
+	Prefix        string `json:"prefix,omitempty"`
+	ProxyURL      string `json:"proxy_url,omitempty"`
+	Disabled      bool   `json:"disabled,omitempty"`
 }
 
 // localDroidCreds matches ~/.factory/auth.v2.loginkeychain decrypted JSON.
@@ -69,6 +71,31 @@ type droidWhoami struct {
 	OrgID           string `json:"orgId,omitempty"`
 	UserID          string `json:"userId,omitempty"`
 	Email           string `json:"email,omitempty"`
+}
+
+type factoryBillingLimits struct {
+	UsesTokenRateLimitsBilling bool   `json:"usesTokenRateLimitsBilling"`
+	HasActiveSubscription      bool   `json:"hasActiveSubscription"`
+	OveragePreference          string `json:"overagePreference"`
+	CanManageOverage           bool   `json:"canManageOverage"`
+	ExtraUsageBalanceCents     int64  `json:"extraUsageBalanceCents"`
+	ExtraUsageAllowed          bool   `json:"extraUsageAllowed"`
+	Limits                     *struct {
+		Standard *factoryLimitTier `json:"standard"`
+		Core     *factoryLimitTier `json:"core"`
+	} `json:"limits"`
+}
+
+type factoryLimitTier struct {
+	FiveHour *factoryLimitWindow `json:"fiveHour"`
+	Weekly   *factoryLimitWindow `json:"weekly"`
+	Monthly  *factoryLimitWindow `json:"monthly"`
+}
+
+type factoryLimitWindow struct {
+	UsedPercent      float64 `json:"usedPercent"`
+	WindowEnd        string  `json:"windowEnd"`
+	SecondsRemaining *int64  `json:"secondsRemaining"`
 }
 
 type workosDeviceStartResponse struct {
@@ -107,6 +134,18 @@ var (
 	standaloneMu         sync.Mutex
 	standaloneTokenCache = map[string]cachedTokenPair{}
 )
+
+func isFactoryAuthFile(cfg factoryAuthFile, reqProvider string) bool {
+	t := strings.ToLower(strings.TrimSpace(cfg.Type))
+	if t == "factory" || strings.HasPrefix(t, "factory-") {
+		return true
+	}
+	if strings.EqualFold(strings.TrimSpace(cfg.OAuthProvider), "factory") {
+		return true
+	}
+	p := strings.ToLower(strings.TrimSpace(reqProvider))
+	return p == "factory" || strings.HasPrefix(p, "factory-")
+}
 
 func isTrustedFactoryOrigin(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -324,7 +363,7 @@ func workosStartDeviceFlow(hostCallbackID string) (workosDeviceStartResponse, er
 	headers := http.Header{
 		"Content-Type": {"application/x-www-form-urlencoded"},
 		"Accept":       {"application/json"},
-		"User-Agent":   {"factory-cli/1.20.0"},
+		"User-Agent":   {droidUserAgent},
 	}
 	resp, err := hostHTTPDo(hostCallbackID, http.MethodPost, workosDeviceAuthorizeEndpoint, headers, []byte(form.Encode()))
 	if err != nil {
@@ -355,7 +394,7 @@ func workosPollDeviceFlow(hostCallbackID, deviceCode string) (status, accessToke
 	headers := http.Header{
 		"Content-Type": {"application/x-www-form-urlencoded"},
 		"Accept":       {"application/json"},
-		"User-Agent":   {"factory-cli/1.20.0"},
+		"User-Agent":   {droidUserAgent},
 	}
 	resp, errHTTP := hostHTTPDo(hostCallbackID, http.MethodPost, workosAuthEndpoint, headers, []byte(form.Encode()))
 	if errHTTP != nil {
@@ -392,9 +431,9 @@ func fetchFactoryWhoami(hostCallbackID, bearerToken string, isAPIKey bool) (*dro
 	headers := http.Header{
 		"Authorization":             {"Bearer " + strings.TrimSpace(bearerToken)},
 		"Accept":                    {"application/json"},
-		"User-Agent":                {"factory-cli/1.20.0"},
+		"User-Agent":                {droidUserAgent},
 		"X-Factory-Client":          {"cli"},
-		"X-Client-Version":          {"1.20.0"},
+		"X-Client-Version":          {droidClientVersion},
 		"X-Factory-Whoami-Extended": {"true"},
 	}
 	if !isAPIKey {
@@ -416,6 +455,31 @@ func fetchFactoryWhoami(hostCallbackID, bearerToken string, isAPIKey bool) (*dro
 	return &whoami, nil
 }
 
+func fetchFactoryBillingLimits(hostCallbackID string, creds resolvedCreds) (*factoryBillingLimits, int, error) {
+	headers := http.Header{
+		"Authorization":    {"Bearer " + strings.TrimSpace(creds.BearerToken)},
+		"Accept":           {"application/json"},
+		"User-Agent":       {droidUserAgent},
+		"X-Factory-Client": {"cli"},
+		"X-Client-Version": {droidClientVersion},
+	}
+	if !creds.IsAPIKey && strings.TrimSpace(creds.OrgID) != "" {
+		headers.Set("X-Factory-Org-Id", strings.TrimSpace(creds.OrgID))
+	}
+	resp, err := hostHTTPDo(hostCallbackID, http.MethodGet, factoryBillingLimitsEndpoint, headers, nil)
+	if err != nil {
+		return nil, 0, fmt.Errorf("factory: billing limits request failed: %w", err)
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, resp.StatusCode, fmt.Errorf("factory: billing limits returned HTTP %d: %s", resp.StatusCode, truncateText(string(resp.Body), 240))
+	}
+	var limits factoryBillingLimits
+	if err := json.Unmarshal(resp.Body, &limits); err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("factory: parse billing limits response: %w", err)
+	}
+	return &limits, resp.StatusCode, nil
+}
+
 func workosRefreshTokens(hostCallbackID, refreshToken string) (newAccess string, newRefresh string, statusCode int, err error) {
 	form := url.Values{
 		"grant_type":    {"refresh_token"},
@@ -425,7 +489,7 @@ func workosRefreshTokens(hostCallbackID, refreshToken string) (newAccess string,
 	headers := http.Header{
 		"Content-Type": {"application/x-www-form-urlencoded"},
 		"Accept":       {"application/json"},
-		"User-Agent":   {"factory-cli/1.20.0"},
+		"User-Agent":   {droidUserAgent},
 	}
 	resp, err := hostHTTPDo(hostCallbackID, http.MethodPost, workosAuthEndpoint, headers, []byte(form.Encode()))
 	if err != nil {
@@ -558,6 +622,8 @@ func resolveCredentials(authCfg factoryAuthFile, hostCallbackID string, forceRef
 		standaloneTokenCache[tokenCacheKey(newRefresh)] = pair
 
 		copyCfg := authCfg
+		copyCfg.Type = "factory"
+		copyCfg.OAuthProvider = "factory"
 		copyCfg.AccessToken = newAccess
 		copyCfg.RefreshToken = newRefresh
 		updatedCfg = &copyCfg
@@ -621,14 +687,15 @@ func buildFactoryAuthFileFromTokens(hostCallbackID, accessToken, refreshToken, c
 	fileName := sanitizeAuthFileName("factory-" + slugSource)
 
 	cfg := factoryAuthFile{
-		Type:         "factory",
-		AccessToken:  strings.TrimSpace(accessToken),
-		RefreshToken: strings.TrimSpace(refreshToken),
-		OrgID:        orgID,
-		BaseURL:      baseURL,
-		Label:        label,
-		Email:        email,
-		UserID:       userID,
+		Type:          "factory",
+		OAuthProvider: "factory",
+		AccessToken:   strings.TrimSpace(accessToken),
+		RefreshToken:  strings.TrimSpace(refreshToken),
+		OrgID:         orgID,
+		BaseURL:       baseURL,
+		Label:         label,
+		Email:         email,
+		UserID:        userID,
 	}
 	return fileName, cfg, whoami
 }
@@ -667,17 +734,6 @@ func sanitizeAuthFileName(raw string) string {
 		clean = strings.TrimRight(clean[:64], "-._")
 	}
 	return clean + ".json"
-}
-
-func maskSecret(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return ""
-	}
-	if len(s) <= 8 {
-		return "****"
-	}
-	return s[:4] + "..." + s[len(s)-4:]
 }
 
 func generateRandomHex(numBytes int) string {

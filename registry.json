@@ -4,18 +4,18 @@
     {
       "id": "factory-anthropic",
       "name": "Factory Droid (Core + Claude)",
-      "description": "Primary Factory Droid plugin providing WorkOS OAuth login, WebUI credential manager, auth file parsing, and Anthropic Claude models via Factory Droid.",
+      "description": "Primary Factory Droid plugin providing native WorkOS OAuth login, native Quota tracking (Standard & Droid Core limits), auth file parsing, and Anthropic Claude models via Factory Droid.",
       "author": "dyingsunlight",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "repository": "https://github.com/dyingsunlight/cpa-plugin-factory-droid",
       "logo": "https://app.factory.ai/logo-180.png",
       "homepage": "https://github.com/dyingsunlight/cpa-plugin-factory-droid",
       "license": "MIT",
-      "tags": ["factory", "droid", "claude", "anthropic", "oauth", "webui"],
+      "tags": ["factory", "droid", "claude", "anthropic", "oauth", "quota"],
       "locales": {
         "zh-CN": {
           "name": "Factory Droid（核心 + Claude）",
-          "description": "Factory Droid 核心插件：提供 Web 凭证管理界面、WorkOS 网页一键登录、凭证自动续期，以及 Claude 系列模型代理。"
+          "description": "Factory Droid 核心插件：提供原生 OAuth 网页登录、原生账户额度查询（Standard / Droid Core）、凭证自动续期，以及 Claude 系列模型代理。"
         }
       },
       "install": {
@@ -27,7 +27,7 @@
       "name": "Factory Droid (GPT & Grok)",
       "description": "Factory Droid Responses executor exposing OpenAI GPT and xAI Grok models through Factory Droid (requires factory-anthropic).",
       "author": "dyingsunlight",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "repository": "https://github.com/dyingsunlight/cpa-plugin-factory-droid",
       "logo": "https://app.factory.ai/logo-180.png",
       "homepage": "https://github.com/dyingsunlight/cpa-plugin-factory-droid",
@@ -45,10 +45,10 @@
     },
     {
       "id": "factory-chat",
-      "name": "Factory Droid (GLM / Kimi / Gemini / MiniMax)",
+      "name": "Factory Droid (GLM / Kimi / Gemini / MiniMax / DeepSeek)",
       "description": "Factory Droid Chat Completions executor exposing GLM, Kimi, Gemini, MiniMax, and DeepSeek models through Factory Droid (requires factory-anthropic).",
       "author": "dyingsunlight",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "repository": "https://github.com/dyingsunlight/cpa-plugin-factory-droid",
       "logo": "https://app.factory.ai/logo-180.png",
       "homepage": "https://github.com/dyingsunlight/cpa-plugin-factory-droid",
@@ -56,7 +56,7 @@
       "tags": ["factory", "droid", "glm", "kimi", "gemini", "minimax", "deepseek"],
       "locales": {
         "zh-CN": {
-          "name": "Factory Droid（GLM / Kimi / Gemini / MiniMax）",
+          "name": "Factory Droid（GLM / Kimi / Gemini / MiniMax / DeepSeek）",
           "description": "Factory Droid Chat Completions 执行器：提供 GLM、Kimi、Gemini、MiniMax 与 DeepSeek 系列模型代理（需配合 factory-anthropic 使用）。"
         }
       },

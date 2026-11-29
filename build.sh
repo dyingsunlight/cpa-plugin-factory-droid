@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
 OUT_DIR="${1:-${ROOT_DIR}/dist}"
-VERSION="${VERSION:-0.1.0}"
+VERSION="${VERSION:-0.2.0}"
 mkdir -p "${OUT_DIR}"
 
 case "$(uname -s)" in

@@ -137,6 +137,23 @@ func injectChatSystemPrefix(body map[string]any) {
 			}
 		}
 	}
+	// Merge into the leading system message when present so backends requiring a
+	// single system message receive a clean message sequence.
+	if len(rawMsgs) > 0 {
+		if first, ok := rawMsgs[0].(map[string]any); ok {
+			role, _ := first["role"].(string)
+			if role == "system" {
+				if content, ok := first["content"].(string); ok {
+					if strings.TrimSpace(content) == "" {
+						first["content"] = droidSystemPromptPrefix
+					} else {
+						first["content"] = droidSystemPromptPrefix + "\n\n" + content
+					}
+					return
+				}
+			}
+		}
+	}
 	prefixMsg := map[string]any{
 		"role":    "system",
 		"content": droidSystemPromptPrefix,
@@ -200,20 +217,88 @@ func buildUpstreamHeaders(flavor, apiProvider string, creds resolvedCreds, inbou
 	return h
 }
 
-func upstreamErrorCode(status int) string {
+type classifiedError struct {
+	Code             string
+	HTTPStatus       int
+	Message          string
+	CredentialScoped bool
+}
+
+// classifyUpstreamError inspects Factory's status code and JSON body so per-request
+// rejections (such as content_policy_rejected or invalid_model_id) are returned as
+// request_scoped without cooling down or disabling the entire credential.
+func classifyUpstreamError(status int, body []byte) classifiedError {
+	var parsed struct {
+		Code    string `json:"code"`
+		Detail  string `json:"detail"`
+		Message string `json:"message"`
+		Error   *struct {
+			Code    string `json:"code"`
+			Type    string `json:"type"`
+			Detail  string `json:"detail"`
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(body, &parsed)
+
+	upstreamCode := strings.ToLower(strings.TrimSpace(parsed.Code))
+	detail := strings.TrimSpace(parsed.Detail)
+	if parsed.Error != nil {
+		if upstreamCode == "" {
+			upstreamCode = strings.ToLower(strings.TrimSpace(firstNonEmpty(parsed.Error.Code, parsed.Error.Type)))
+		}
+		if detail == "" {
+			detail = strings.TrimSpace(firstNonEmpty(parsed.Error.Detail, parsed.Error.Message))
+		}
+	}
+	if detail == "" {
+		detail = strings.TrimSpace(parsed.Message)
+	}
+
+	msg := fmt.Sprintf("factory upstream HTTP %d: %s", status, truncateText(string(body), 600))
+	if upstreamCode != "" && detail != "" {
+		msg = fmt.Sprintf("factory upstream HTTP %d (%s): %s", status, upstreamCode, truncateText(detail, 500))
+	} else if detail != "" {
+		msg = fmt.Sprintf("factory upstream HTTP %d: %s", status, truncateText(detail, 500))
+	}
+
+	switch upstreamCode {
+	case "content_policy_rejected", "reasoning_effort_policy_rejected", "invalid_request_error":
+		return classifiedError{
+			Code:       "request_scoped",
+			HTTPStatus: http.StatusBadRequest,
+			Message:    msg,
+		}
+	case "invalid_model_id":
+		return classifiedError{
+			Code:       "model_not_found",
+			HTTPStatus: http.StatusNotFound,
+			Message:    msg,
+		}
+	case "no_active_subscription":
+		return classifiedError{
+			Code:             "credential_quota",
+			HTTPStatus:       http.StatusTooManyRequests,
+			Message:          msg,
+			CredentialScoped: true,
+		}
+	}
+
 	switch status {
 	case http.StatusUnauthorized:
-		return "authentication_error"
+		return classifiedError{Code: "authentication_error", HTTPStatus: http.StatusUnauthorized, Message: msg}
+	case http.StatusPaymentRequired:
+		return classifiedError{Code: "credential_quota", HTTPStatus: http.StatusTooManyRequests, Message: msg, CredentialScoped: true}
 	case http.StatusForbidden:
-		return "permission_error"
+		return classifiedError{Code: "permission_error", HTTPStatus: http.StatusForbidden, Message: msg}
 	case http.StatusTooManyRequests:
-		return "transient_rate_limit"
+		return classifiedError{Code: "transient_rate_limit", HTTPStatus: http.StatusTooManyRequests, Message: msg}
 	case http.StatusNotFound:
-		return "model_not_found"
+		return classifiedError{Code: "model_not_found", HTTPStatus: http.StatusNotFound, Message: msg}
 	case http.StatusBadRequest, http.StatusUnprocessableEntity:
-		return "request_scoped"
+		return classifiedError{Code: "request_scoped", HTTPStatus: status, Message: msg}
 	default:
-		return "upstream_error"
+		return classifiedError{Code: "upstream_error", HTTPStatus: status, Message: msg}
 	}
 }
 

@@ -70,7 +70,7 @@ import (
 // pluginFlavor and pluginVersion are injected at build time via -ldflags.
 var (
 	pluginFlavor  = "anthropic"
-	pluginVersion = "0.1.0"
+	pluginVersion = "0.2.0"
 )
 
 const (
@@ -105,9 +105,10 @@ type rpcEnvelope struct {
 }
 
 type rpcError struct {
-	Code       string `json:"code"`
-	Message    string `json:"message"`
-	HTTPStatus int    `json:"http_status,omitempty"`
+	Code             string `json:"code"`
+	Message          string `json:"message"`
+	HTTPStatus       int    `json:"http_status,omitempty"`
+	CredentialScoped bool   `json:"credential_scoped,omitempty"`
 }
 
 func main() {}
@@ -180,10 +181,14 @@ func dispatchMethod(method string, reqBytes []byte) ([]byte, bool) {
 		return handleAuthLoginStart(reqBytes)
 	case "auth.login.poll":
 		return handleAuthLoginPoll(reqBytes)
-	case "management.register":
-		return handleManagementRegister()
-	case "management.handle":
-		return handleManagementRequest(reqBytes)
+	case "quota.identifier":
+		return handleQuotaIdentifier()
+	case "quota.describe":
+		return handleQuotaDescribe()
+	case "quota.fetch":
+		return handleQuotaFetch(reqBytes)
+	case "quota.reset":
+		return handleQuotaReset()
 	case "model.static", "model.for_auth":
 		return handleModels()
 	case "executor.identifier":
@@ -207,7 +212,7 @@ func handleRegister() ([]byte, bool) {
 	caps := map[string]any{
 		"model_provider":          true,
 		"auth_provider":           isPrimary,
-		"management_api":          isPrimary,
+		"quota_provider":          isPrimary,
 		"executor":                true,
 		"executor_model_scope":    "oauth",
 		"executor_input_formats":  []string{fmtName},
@@ -307,7 +312,7 @@ func handleAuthParse(reqBytes []byte) ([]byte, bool) {
 	if err := json.Unmarshal(req.RawJSON, &cfg); err != nil {
 		return okEnvelope(map[string]any{"Handled": false})
 	}
-	if !strings.EqualFold(strings.TrimSpace(cfg.Type), "factory") && !strings.EqualFold(strings.TrimSpace(req.Provider), "factory") {
+	if !isFactoryAuthFile(cfg, req.Provider) {
 		return okEnvelope(map[string]any{"Handled": false})
 	}
 	fileName := strings.TrimSpace(req.FileName)
@@ -555,11 +560,8 @@ func handleExecute(reqBytes []byte) ([]byte, bool) {
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return errorEnvelope(
-			upstreamErrorCode(resp.StatusCode),
-			fmt.Sprintf("factory upstream HTTP %d: %s", resp.StatusCode, truncateText(string(resp.Body), 600)),
-			resp.StatusCode,
-		), false
+		ce := classifyUpstreamError(resp.StatusCode, resp.Body)
+		return classifiedErrorEnvelope(ce), false
 	}
 
 	payloadOut := resp.Body
@@ -608,11 +610,8 @@ func handleExecuteStream(reqBytes []byte) ([]byte, bool) {
 	if streamResp.StatusCode < 200 || streamResp.StatusCode >= 300 {
 		errBody := drainHostHTTPStream(streamResp.StreamID, 64*1024)
 		_ = hostHTTPStreamClose(streamResp.StreamID)
-		return errorEnvelope(
-			upstreamErrorCode(streamResp.StatusCode),
-			fmt.Sprintf("factory upstream HTTP %d: %s", streamResp.StatusCode, truncateText(string(errBody), 600)),
-			streamResp.StatusCode,
-		), false
+		ce := classifyUpstreamError(streamResp.StatusCode, errBody)
+		return classifiedErrorEnvelope(ce), false
 	}
 
 	go relayHostHTTPStream(streamResp.StreamID, req.StreamID)
@@ -718,28 +717,6 @@ type hostHTTPStreamReadResponse struct {
 	Done    bool   `json:"done"`
 }
 
-type hostAuthFileEntry struct {
-	ID            string    `json:"id,omitempty"`
-	AuthIndex     string    `json:"auth_index,omitempty"`
-	Name          string    `json:"name"`
-	Type          string    `json:"type,omitempty"`
-	Provider      string    `json:"provider,omitempty"`
-	Label         string    `json:"label,omitempty"`
-	Status        string    `json:"status,omitempty"`
-	StatusMessage string    `json:"status_message,omitempty"`
-	Disabled      bool      `json:"disabled,omitempty"`
-	Unavailable   bool      `json:"unavailable,omitempty"`
-	RuntimeOnly   bool      `json:"runtime_only,omitempty"`
-	Source        string    `json:"source,omitempty"`
-	Path          string    `json:"path,omitempty"`
-	Email         string    `json:"email,omitempty"`
-	ModTime       time.Time `json:"modtime,omitempty"`
-}
-
-type hostAuthListResponse struct {
-	Files []hostAuthFileEntry `json:"files"`
-}
-
 type hostAuthGetResponse struct {
 	AuthIndex string          `json:"auth_index"`
 	Name      string          `json:"name,omitempty"`
@@ -790,12 +767,6 @@ func callHostRPC(method string, reqObj any, out any) error {
 		}
 	}
 	return nil
-}
-
-func hostAuthList() (hostAuthListResponse, error) {
-	var resp hostAuthListResponse
-	err := callHostRPC("host.auth.list", map[string]any{}, &resp)
-	return resp, err
 }
 
 func hostAuthGet(authIndex string) (hostAuthGetResponse, error) {
@@ -884,12 +855,21 @@ func okEnvelope(v any) ([]byte, bool) {
 }
 
 func errorEnvelope(code, message string, httpStatus int) []byte {
+	return classifiedErrorEnvelope(classifiedError{
+		Code:       code,
+		Message:    message,
+		HTTPStatus: httpStatus,
+	})
+}
+
+func classifiedErrorEnvelope(ce classifiedError) []byte {
 	raw, _ := json.Marshal(rpcEnvelope{
 		OK: false,
 		Error: &rpcError{
-			Code:       code,
-			Message:    message,
-			HTTPStatus: httpStatus,
+			Code:             ce.Code,
+			Message:          ce.Message,
+			HTTPStatus:       ce.HTTPStatus,
+			CredentialScoped: ce.CredentialScoped,
 		},
 	})
 	return raw
