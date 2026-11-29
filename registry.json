@@ -6,7 +6,7 @@
       "name": "Factory Droid",
       "description": "Unified Factory Droid plugin providing native WorkOS OAuth login, native Quota tracking (Standard & Droid Core limits), automatic token refresh, client metadata adaptation, and all Factory models (Claude, GPT, Grok, GLM, Kimi, Gemini, DeepSeek, MiniMax, Qwen, Mistral) through one credential and one plugin.",
       "author": "dyingsunlight",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "repository": "https://github.com/dyingsunlight/cpa-plugin-factory-droid",
       "logo": "https://app.factory.ai/logo-180.png",
       "homepage": "https://github.com/dyingsunlight/cpa-plugin-factory-droid",

@@ -47,6 +47,10 @@ var refusedToolNames = map[string]struct{}{
 	// droid has no tool for any of them, so they go out salted.
 	"NotebookEdit": {}, "EnterPlanMode": {}, "ExitPlanMode": {},
 	"AskUserQuestion": {}, "EnterWorktree": {}, "ExitWorktree": {},
+	// Measured against Factory on 2026-11-30 with Claude Code 2.1.332 tools
+	// (one tool per request, empty description): these four are refused with
+	// content_policy_rejected.
+	"ReportFindings": {}, "ScheduleWakeup": {}, "DesignSync": {}, "PushNotification": {},
 }
 
 // takenNames are names Factory took as declared in the same probes (droid's own

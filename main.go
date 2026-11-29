@@ -70,7 +70,7 @@ import (
 
 // pluginVersion is injected at build time via -ldflags.
 var (
-	pluginVersion = "0.4.1"
+	pluginVersion = "0.4.2"
 )
 
 const (
@@ -526,12 +526,15 @@ func handleExecute(reqBytes []byte) ([]byte, bool) {
 	every := rememberedRenameInFull(toolSet)
 
 	var (
-		prepared    upstreamRequest
-		resp        hostHTTPResponse
-		credRetried bool
-		err         error
+		prepared      upstreamRequest
+		resp          hostHTTPResponse
+		credRetried   bool
+		retriedFull   bool
+		betaRetried   bool
+		excludedBetas map[string]struct{}
+		err           error
 	)
-	for attempt := 0; attempt < 4; attempt++ {
+	for attempt := 0; attempt < 5; attempt++ {
 		prepared, err = prepareUpstreamBody(flavor, translatedPayload, upstreamModel, false, every)
 		if err != nil {
 			return errorEnvelope("request_scoped", err.Error(), http.StatusBadRequest), false
@@ -542,7 +545,11 @@ func handleExecute(reqBytes []byte) ([]byte, bool) {
 		}
 		persistRotatedAuthIfNeeded(req.AuthID, updatedCfg)
 		url := creds.BaseURL + endpointPathForFlavor(flavor)
-		headers := buildUpstreamHeaders(flavor, apiProvider, creds, sessionID, false)
+		anthropicBeta := ""
+		if flavor == "anthropic" {
+			anthropicBeta = filterAnthropicBetaHeader(req.Headers, excludedBetas)
+		}
+		headers := buildUpstreamHeaders(flavor, apiProvider, creds, sessionID, false, anthropicBeta)
 		resp, err = hostHTTPDo(req.HostCallbackID, http.MethodPost, url, headers, prepared.Body)
 		if err != nil {
 			return errorEnvelope("transient_transport", err.Error(), http.StatusBadGateway), false
@@ -556,7 +563,29 @@ func handleExecute(reqBytes []byte) ([]byte, bool) {
 		// renamed. Refused again, it is what the request says.
 		if contentRefused(resp.StatusCode, resp.Body) && toolSet != "" && !every {
 			every = true
+			retriedFull = true
 			continue
+		}
+		if every && retriedFull && !contentRefused(resp.StatusCode, resp.Body) && resp.StatusCode != http.StatusUnauthorized && resp.StatusCode < http.StatusInternalServerError {
+			rememberRenameInFull(toolSet)
+		}
+		if flavor == "anthropic" && !betaRetried {
+			if rejected := rejectedAnthropicBetas(resp.StatusCode, resp.Body); len(rejected) > 0 {
+				if excludedBetas == nil {
+					excludedBetas = make(map[string]struct{}, len(rejected))
+				}
+				added := false
+				for _, b := range rejected {
+					if _, exists := excludedBetas[b]; !exists {
+						excludedBetas[b] = struct{}{}
+						added = true
+					}
+				}
+				if added {
+					betaRetried = true
+					continue
+				}
+			}
 		}
 		break
 	}
@@ -601,13 +630,16 @@ func handleExecuteStream(reqBytes []byte) ([]byte, bool) {
 	every := rememberedRenameInFull(toolSet)
 
 	var (
-		prepared    upstreamRequest
-		streamResp  hostHTTPStreamResponse
-		errBody     []byte
-		credRetried bool
-		err         error
+		prepared      upstreamRequest
+		streamResp    hostHTTPStreamResponse
+		errBody       []byte
+		credRetried   bool
+		retriedFull   bool
+		betaRetried   bool
+		excludedBetas map[string]struct{}
+		err           error
 	)
-	for attempt := 0; attempt < 4; attempt++ {
+	for attempt := 0; attempt < 5; attempt++ {
 		prepared, err = prepareUpstreamBody(flavor, translatedPayload, upstreamModel, true, every)
 		if err != nil {
 			return errorEnvelope("request_scoped", err.Error(), http.StatusBadRequest), false
@@ -618,7 +650,11 @@ func handleExecuteStream(reqBytes []byte) ([]byte, bool) {
 		}
 		persistRotatedAuthIfNeeded(req.AuthID, updatedCfg)
 		url := creds.BaseURL + endpointPathForFlavor(flavor)
-		headers := buildUpstreamHeaders(flavor, apiProvider, creds, sessionID, true)
+		anthropicBeta := ""
+		if flavor == "anthropic" {
+			anthropicBeta = filterAnthropicBetaHeader(req.Headers, excludedBetas)
+		}
+		headers := buildUpstreamHeaders(flavor, apiProvider, creds, sessionID, true, anthropicBeta)
 		streamResp, err = hostHTTPDoStream(req.HostCallbackID, http.MethodPost, url, headers, prepared.Body)
 		if err != nil {
 			return errorEnvelope("transient_transport", err.Error(), http.StatusBadGateway), false
@@ -635,7 +671,29 @@ func handleExecuteStream(reqBytes []byte) ([]byte, bool) {
 		_ = hostHTTPStreamClose(streamResp.StreamID)
 		if contentRefused(streamResp.StatusCode, errBody) && toolSet != "" && !every {
 			every = true
+			retriedFull = true
 			continue
+		}
+		if every && retriedFull && !contentRefused(streamResp.StatusCode, errBody) && streamResp.StatusCode != http.StatusUnauthorized && streamResp.StatusCode < http.StatusInternalServerError {
+			rememberRenameInFull(toolSet)
+		}
+		if flavor == "anthropic" && !betaRetried {
+			if rejected := rejectedAnthropicBetas(streamResp.StatusCode, errBody); len(rejected) > 0 {
+				if excludedBetas == nil {
+					excludedBetas = make(map[string]struct{}, len(rejected))
+				}
+				added := false
+				for _, b := range rejected {
+					if _, exists := excludedBetas[b]; !exists {
+						excludedBetas[b] = struct{}{}
+						added = true
+					}
+				}
+				if added {
+					betaRetried = true
+					continue
+				}
+			}
 		}
 		ce := classifyUpstreamError(streamResp.StatusCode, errBody)
 		return classifiedErrorEnvelope(ce), false

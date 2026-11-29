@@ -111,8 +111,10 @@ func prepareUpstreamBody(flavor string, payload []byte, upstreamModel string, st
 func conversationSessionID(payload []byte, inbound http.Header) string {
 	if inbound != nil {
 		for _, header := range []string{"x-session-id", "x-magpie-session", "x-opencode-session", "x-claude-code-session-id", "session_id"} {
-			if v := strings.TrimSpace(inbound.Get(header)); v != "" {
-				return v
+			for _, raw := range headerValuesCI(inbound, header) {
+				if v := strings.TrimSpace(raw); v != "" {
+					return v
+				}
 			}
 		}
 	}
@@ -192,7 +194,126 @@ func firstUserText(request map[string]any) string {
 	return ""
 }
 
-func buildUpstreamHeaders(flavor, apiProvider string, creds resolvedCreds, sessionID string, stream bool) http.Header {
+// strippedAnthropicBetas lists Anthropic-Beta flags that must not be forwarded
+// to Factory: client-identity/auth flags Droid never sends, betas for body
+// fields the plugin strips (context_management), and betas Factory's upstream
+// Anthropic workspace rejects with HTTP 400.
+var strippedAnthropicBetas = map[string]struct{}{
+	"claude-code-20250219":            {},
+	"oauth-2025-04-20":                {},
+	"context-management-2025-06-27":   {},
+	"prompt-caching-evict-2026-05-12": {},
+	"timing-2026-09-09":               {},
+	"thinking-resumption-2026-07-17":  {},
+}
+
+// headerValuesCI returns all header values for name matching case-insensitively.
+// RPC headers unmarshaled from JSON may not use canonical MIME keys.
+func headerValuesCI(h http.Header, name string) []string {
+	if len(h) == 0 {
+		return nil
+	}
+	if vals := h.Values(name); len(vals) > 0 {
+		return vals
+	}
+	var out []string
+	for k, vals := range h {
+		if strings.EqualFold(k, name) {
+			out = append(out, vals...)
+		}
+	}
+	return out
+}
+
+// filterAnthropicBetaHeader extracts caller-supplied Anthropic-Beta flags,
+// deduplicating while preserving order and omitting stripped or explicitly
+// excluded flags. Forwarding compatible betas lets Anthropic accept newer
+// Claude Code request features (per-turn-control, thinking-display-updates,
+// dangerous-tool-use, mid-conversation-system-clear-at, etc.) without 400s.
+func filterAnthropicBetaHeader(inbound http.Header, exclude map[string]struct{}) string {
+	rawVals := headerValuesCI(inbound, "Anthropic-Beta")
+	if len(rawVals) == 0 {
+		return ""
+	}
+	seen := make(map[string]struct{}, 16)
+	kept := make([]string, 0, 16)
+	for _, raw := range rawVals {
+		for _, part := range strings.Split(raw, ",") {
+			token := strings.TrimSpace(part)
+			if token == "" {
+				continue
+			}
+			lower := strings.ToLower(token)
+			if _, drop := strippedAnthropicBetas[lower]; drop {
+				continue
+			}
+			if _, drop := exclude[lower]; drop {
+				continue
+			}
+			if _, dup := seen[lower]; dup {
+				continue
+			}
+			seen[lower] = struct{}{}
+			kept = append(kept, token)
+		}
+	}
+	return strings.Join(kept, ",")
+}
+
+// rejectedAnthropicBetas extracts beta names rejected by Anthropic's
+// "Unexpected value(s) `<beta>` for the `anthropic-beta` header" HTTP 400 error.
+func rejectedAnthropicBetas(status int, body []byte) []string {
+	if status != http.StatusBadRequest || len(body) == 0 {
+		return nil
+	}
+	var parsed struct {
+		Message string `json:"message"`
+		Error   *struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	msg := string(body)
+	if json.Unmarshal(body, &parsed) == nil {
+		if parsed.Error != nil && strings.TrimSpace(parsed.Error.Message) != "" {
+			msg = parsed.Error.Message
+		} else if strings.TrimSpace(parsed.Message) != "" {
+			msg = parsed.Message
+		}
+	}
+	const (
+		prefix = "Unexpected value(s)"
+		suffix = "for the `anthropic-beta` header"
+	)
+	start := strings.Index(msg, prefix)
+	if start < 0 {
+		return nil
+	}
+	rest := msg[start+len(prefix):]
+	end := strings.Index(rest, suffix)
+	if end < 0 {
+		return nil
+	}
+	segment := rest[:end]
+	var betas []string
+	for {
+		open := strings.IndexByte(segment, '`')
+		if open < 0 {
+			break
+		}
+		segment = segment[open+1:]
+		close := strings.IndexByte(segment, '`')
+		if close < 0 {
+			break
+		}
+		if tok := strings.ToLower(strings.TrimSpace(segment[:close])); tok != "" {
+			betas = append(betas, tok)
+		}
+		segment = segment[close+1:]
+	}
+	return betas
+}
+
+func buildUpstreamHeaders(flavor, apiProvider string, creds resolvedCreds, sessionID string, stream bool, anthropicBeta string) http.Header {
 	h := make(http.Header)
 	h.Set("Authorization", "Bearer "+creds.BearerToken)
 	h.Set("Content-Type", "application/json")
@@ -220,6 +341,9 @@ func buildUpstreamHeaders(flavor, apiProvider string, creds resolvedCreds, sessi
 	switch flavor {
 	case "anthropic":
 		h.Set("anthropic-version", anthropicAPIVersion)
+		if anthropicBeta != "" {
+			h.Set("anthropic-beta", anthropicBeta)
+		}
 		// droid's Anthropic client is made with the key "placeholder", which
 		// Anthropic's SDK sends beside the bearer token.
 		h.Set("X-Api-Key", "placeholder")

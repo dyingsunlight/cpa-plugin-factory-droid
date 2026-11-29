@@ -198,7 +198,7 @@ func applyClaudeCodexReasoningSummary(body []byte, headers http.Header) []byte {
 		return body
 	}
 	hasUpdatesBeta := false
-	for _, val := range headers.Values("Anthropic-Beta") {
+	for _, val := range headerValuesCI(headers, "Anthropic-Beta") {
 		if strings.Contains(val, "thinking-display-updates") {
 			hasUpdatesBeta = true
 			break

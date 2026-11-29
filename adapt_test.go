@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -389,5 +390,135 @@ func TestChatClientGetsDroidPreamble(t *testing.T) {
 	}
 	if content, _ := stringAt(first, "content"); content != droidLine {
 		t.Errorf("first message content = %q, want droid's line", content)
+	}
+}
+
+func TestFilterAnthropicBetaHeader(t *testing.T) {
+	inbound := http.Header{
+		// Intentionally non-canonical key (as json.Unmarshal produces on RPC headers).
+		"anthropic-beta": {
+			"claude-code-20250219, interleaved-thinking-2025-05-14, context-management-2025-06-27, " +
+				"per-turn-control-2026-07-01, mid-conversation-tool-changes-2026-07-01, " +
+				"dangerous-tool-use-2026-09-03, thinking-display-updates-2026-08-18, " +
+				"oauth-2025-04-20, timing-2026-09-09, prompt-caching-evict-2026-05-12, " +
+				"thinking-resumption-2026-07-17, effort-2025-11-24, per-turn-control-2026-07-01",
+		},
+	}
+	got := filterAnthropicBetaHeader(inbound, nil)
+	want := "interleaved-thinking-2025-05-14,per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,dangerous-tool-use-2026-09-03,thinking-display-updates-2026-08-18,effort-2025-11-24"
+	if got != want {
+		t.Fatalf("filterAnthropicBetaHeader = %q\nwant %q", got, want)
+	}
+
+	gotExcluded := filterAnthropicBetaHeader(inbound, map[string]struct{}{
+		"dangerous-tool-use-2026-09-03": {},
+	})
+	if strings.Contains(gotExcluded, "dangerous-tool-use-2026-09-03") {
+		t.Fatalf("excluded beta survived: %q", gotExcluded)
+	}
+
+	creds := resolvedCreds{BearerToken: "tok", OrgID: "org1"}
+	hAnthropic := buildUpstreamHeaders("anthropic", "anthropic", creds, "sess1", true, got)
+	if hAnthropic.Get("anthropic-beta") != want {
+		t.Fatalf("anthropic-beta header = %q, want %q", hAnthropic.Get("anthropic-beta"), want)
+	}
+	hNoBeta := buildUpstreamHeaders("anthropic", "anthropic", creds, "sess1", true, "")
+	if hNoBeta.Get("anthropic-beta") != "" {
+		t.Fatalf("expected no anthropic-beta header, got %q", hNoBeta.Get("anthropic-beta"))
+	}
+	hChat := buildUpstreamHeaders("chat", "fireworks", creds, "sess1", true, want)
+	if hChat.Get("anthropic-beta") != "" {
+		t.Fatalf("non-anthropic flavor should not emit anthropic-beta, got %q", hChat.Get("anthropic-beta"))
+	}
+}
+
+func TestRejectedAnthropicBetas(t *testing.T) {
+	body := []byte(`{"type":"error","error":{"type":"invalid_request_error","message":"Unexpected value(s) ` + "`timing-2026-09-09`, `future-beta-2027-01-01`" + ` for the ` + "`anthropic-beta`" + ` header. Please consult our documentation."}}`)
+	got := rejectedAnthropicBetas(http.StatusBadRequest, body)
+	if len(got) != 2 || got[0] != "timing-2026-09-09" || got[1] != "future-beta-2027-01-01" {
+		t.Fatalf("rejectedAnthropicBetas = %v, want [timing-2026-09-09 future-beta-2027-01-01]", got)
+	}
+	if other := rejectedAnthropicBetas(http.StatusBadRequest, []byte(`{"error":{"message":"messages.1.output_config: Extra inputs are not permitted"}}`)); len(other) != 0 {
+		t.Fatalf("unexpected rejected betas for unrelated 400: %v", other)
+	}
+	if non400 := rejectedAnthropicBetas(http.StatusForbidden, body); len(non400) != 0 {
+		t.Fatalf("unexpected rejected betas for 403: %v", non400)
+	}
+}
+
+func TestAdaptClaudeCode21332RequestFirstPass(t *testing.T) {
+	payload := []byte(`{
+		"model": "factory/claude-opus-5-5",
+		"max_tokens": 128000,
+		"stream": true,
+		"thinking": {"type": "adaptive", "display": "updates"},
+		"output_config": {"effort": "high"},
+		"context_management": {"edits": [{"type": "clear_thinking_20251015", "keep": "all"}]},
+		"safeguards": [{"type": "dangerous_tool_use", "classifier_context": {"v": 1}}],
+		"system": [
+			{"type": "text", "text": "x-anthropic-billing-header: cc_version=2.1.332.caf; cc_entrypoint=claude-vscode;"},
+			{"type": "text", "text": "You are Claude Code, Anthropic's official CLI for Claude, running within the Claude Agent SDK."}
+		],
+		"messages": [
+			{"role": "user", "content": [{"type": "text", "text": "hello"}]},
+			{
+				"role": "system",
+				"output_config": {"effort": "high"},
+				"content": [{"type": "text", "text": "# Environment\nYou have been invoked in the following environment:\n - Platform: darwin\n\nYou are powered by the model named Opus 5.5."}]
+			}
+		],
+		"tools": [
+			{"name": "Bash", "description": "run", "input_schema": {"type": "object"}},
+			{"name": "ReportFindings", "description": "report", "input_schema": {"type": "object"}},
+			{"name": "ScheduleWakeup", "description": "wake", "input_schema": {"type": "object"}},
+			{"name": "DesignSync", "description": "sync", "input_schema": {"type": "object"}},
+			{"name": "PushNotification", "description": "notify", "input_schema": {"type": "object"}},
+			{"name": "DeferredToolPlaceholder", "defer_loading": true, "description": "", "input_schema": {"type": "object"}}
+		]
+	}`)
+
+	prepared, err := prepareUpstreamBody("anthropic", payload, "claude-opus-5-5", true, false)
+	if err != nil {
+		t.Fatalf("prepareUpstreamBody: %v", err)
+	}
+	for _, name := range declaredToolNames(t, prepared.Body) {
+		if refusedToolName(name) {
+			t.Errorf("tool %q still declared under a refused name on first pass", name)
+		}
+		if name == deferredPlaceholder {
+			t.Errorf("DeferredToolPlaceholder survived adaptation")
+		}
+	}
+	byOrig := map[string]string{}
+	for alias, orig := range prepared.Aliases {
+		byOrig[orig] = alias
+	}
+	for _, wantAliased := range []string{"Bash", "ReportFindings", "ScheduleWakeup", "DesignSync", "PushNotification"} {
+		if byOrig[wantAliased] == "" {
+			t.Errorf("expected tool %q to be aliased on first pass", wantAliased)
+		}
+	}
+
+	req := decodeObject(t, prepared.Body)
+	if _, has := req["context_management"]; has {
+		t.Error("context_management was not stripped")
+	}
+	if thinking := objectOf(req["thinking"]); thinking == nil || thinking["display"] != "updates" {
+		t.Errorf("thinking.display = %v, want preserved 'updates'", thinking)
+	}
+	if arrayOf(req["safeguards"]) == nil {
+		t.Error("safeguards was unexpectedly dropped")
+	}
+	msgs := arrayOf(req["messages"])
+	if len(msgs) != 2 {
+		t.Fatalf("len(messages) = %d, want 2", len(msgs))
+	}
+	msg1 := objectOf(msgs[1])
+	if outCfg := objectOf(msg1["output_config"]); outCfg == nil || outCfg["effort"] != "high" {
+		t.Errorf("messages[1].output_config = %v, want preserved effort=high", outCfg)
+	}
+	msg1Text, _ := stringAt(objectOf(arrayOf(msg1["content"])[0]), "text")
+	if strings.Contains(msg1Text, "You have been invoked in the following environment:") || strings.Contains(msg1Text, "You are powered by the model") {
+		t.Errorf("messages[1] system metadata was not adapted: %q", msg1Text)
 	}
 }
