@@ -82,27 +82,28 @@ func handleQuotaReset() ([]byte, bool) {
 }
 
 func buildQuotaFetchResponse(limits *factoryBillingLimits) map[string]any {
+	// The management panel shows tierName before plan, so both carry the
+	// subscription state; the overage preference goes into the Droid Core group.
 	plan := "Inactive"
 	if limits != nil && limits.HasActiveSubscription {
 		plan = "Factory Subscription"
 	}
-	tierName := ""
+	overage := ""
 	if limits != nil {
 		switch strings.TrimSpace(limits.OveragePreference) {
 		case "droidCore":
-			tierName = "Overage: Droid Core"
+			overage = "Droid Core"
 		case "extraUsage":
-			tierName = "Overage: Extra Usage"
-		case "":
+			overage = "Extra Usage"
 		default:
-			tierName = "Overage: " + strings.TrimSpace(limits.OveragePreference)
+			overage = strings.TrimSpace(limits.OveragePreference)
 		}
 	}
 
 	resp := map[string]any{
 		"subscription": map[string]any{
 			"plan":     plan,
-			"tierName": tierName,
+			"tierName": plan,
 		},
 	}
 
@@ -127,10 +128,14 @@ func buildQuotaFetchResponse(limits *factoryBillingLimits) map[string]any {
 			})
 		}
 		if coreBuckets := buildLimitTierBuckets(limits.Limits.Core); len(coreBuckets) > 0 {
-			groups = append(groups, map[string]any{
+			core := map[string]any{
 				"displayName": "Droid Core",
 				"buckets":     coreBuckets,
-			})
+			}
+			if overage != "" {
+				core["description"] = "Overage preference: " + overage
+			}
+			groups = append(groups, core)
 		}
 	}
 	resp["groups"] = groups
@@ -141,14 +146,17 @@ func buildLimitTierBuckets(tier *factoryLimitTier) []map[string]any {
 	if tier == nil {
 		return nil
 	}
+	// window uses the keys the panel recognizes for ordering; displayName is the
+	// row label (the panel falls back to description, then window, without it).
 	type namedWindow struct {
-		label string
-		win   *factoryLimitWindow
+		window string
+		label  string
+		win    *factoryLimitWindow
 	}
 	windows := []namedWindow{
-		{label: "5h", win: tier.FiveHour},
-		{label: "Weekly", win: tier.Weekly},
-		{label: "Monthly", win: tier.Monthly},
+		{window: "5h", label: "5-hour", win: tier.FiveHour},
+		{window: "weekly", label: "Weekly", win: tier.Weekly},
+		{window: "monthly", label: "Monthly", win: tier.Monthly},
 	}
 	buckets := make([]map[string]any, 0, len(windows))
 	for _, item := range windows {
@@ -157,12 +165,18 @@ func buildLimitTierBuckets(tier *factoryLimitTier) []map[string]any {
 		}
 		used := math.Max(0, math.Min(100, item.win.UsedPercent))
 		remaining := math.Round((100.0-used)*100) / 10000.0
-		bucket := map[string]any{
-			"window":            item.label,
-			"remainingFraction": remaining,
-			"description":       fmt.Sprintf("%.0f%% used", used),
+		description := fmt.Sprintf("%.0f%% used", used)
+		reset := strings.TrimSpace(item.win.WindowEnd)
+		if reset == "" {
+			description += " (window not started)"
 		}
-		if reset := strings.TrimSpace(item.win.WindowEnd); reset != "" {
+		bucket := map[string]any{
+			"window":            item.window,
+			"displayName":       item.label,
+			"remainingFraction": remaining,
+			"description":       description,
+		}
+		if reset != "" {
 			bucket["resetTime"] = reset
 		}
 		buckets = append(buckets, bucket)
