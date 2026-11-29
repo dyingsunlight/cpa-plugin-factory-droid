@@ -24,6 +24,13 @@ jobs:
           apt-get install -y --no-install-recommends zip gcc-aarch64-linux-gnu libc6-dev-arm64-cross
           rm -rf /var/lib/apt/lists/*
 
+      - name: Vet and test
+        shell: bash
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test ./...
+
       - name: Build and package linux/amd64 and linux/arm64
         shell: bash
         run: |
