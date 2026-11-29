@@ -36,6 +36,23 @@ type pluginModelInfo struct {
 }
 
 var (
+	// The Claude 5.x and Fable families take adaptive thinking only (a level
+	// per request), and reject thinking.type="enabled" with budget_tokens, so
+	// they must not be declared budget-capable: CPA's thinking pipeline reads
+	// min/max as "this model takes a budget" and would otherwise send Factory
+	// a body it answers with HTTP 400. claudeAdaptiveNoZeroThinking is for the
+	// models that cannot be turned off at all (claude-opus-5-5, claude-fable-5).
+	claudeAdaptiveThinking = &thinkingSupport{
+		ZeroAllowed:    true,
+		DynamicAllowed: true,
+		Levels:         []string{"low", "medium", "high", "xhigh", "max"},
+	}
+	claudeAdaptiveNoZeroThinking = &thinkingSupport{
+		ZeroAllowed:    false,
+		DynamicAllowed: true,
+		Levels:         []string{"low", "medium", "high", "xhigh", "max"},
+	}
+	// Claude 4.5 and 4.6 still take an explicit budget.
 	claudeThinking = &thinkingSupport{
 		Min:            1024,
 		Max:            64000,
@@ -51,22 +68,22 @@ var (
 )
 
 var anthropicModels = []modelSpec{
-	{ID: "claude-opus-5-5", DisplayName: "Factory / Claude Opus 5.5", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 1000000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
-	{ID: "claude-opus-5-5-fast", DisplayName: "Factory / Claude Opus 5.5 Fast", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 1000000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
-	{ID: "claude-sonnet-5-5", DisplayName: "Factory / Claude Sonnet 5.5", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 1000000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
-	{ID: "claude-haiku-5-5", DisplayName: "Factory / Claude Haiku 5.5", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
-	{ID: "claude-opus-5", DisplayName: "Factory / Claude Opus 5", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 1000000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
-	{ID: "claude-sonnet-5", DisplayName: "Factory / Claude Sonnet 5", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 1000000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
-	{ID: "claude-opus-4-8", DisplayName: "Factory / Claude Opus 4.8", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
-	{ID: "claude-opus-4-7", DisplayName: "Factory / Claude Opus 4.7", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
+	{ID: "claude-opus-5-5", DisplayName: "Factory / Claude Opus 5.5", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 1000000, MaxCompletionTokens: 64000, Thinking: claudeAdaptiveNoZeroThinking},
+	{ID: "claude-opus-5-5-fast", DisplayName: "Factory / Claude Opus 5.5 Fast", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 1000000, MaxCompletionTokens: 64000, Thinking: claudeAdaptiveNoZeroThinking},
+	{ID: "claude-sonnet-5-5", DisplayName: "Factory / Claude Sonnet 5.5", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 1000000, MaxCompletionTokens: 64000, Thinking: claudeAdaptiveThinking},
+	{ID: "claude-haiku-5-5", DisplayName: "Factory / Claude Haiku 5.5", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeAdaptiveThinking},
+	{ID: "claude-opus-5", DisplayName: "Factory / Claude Opus 5", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 1000000, MaxCompletionTokens: 64000, Thinking: claudeAdaptiveThinking},
+	{ID: "claude-sonnet-5", DisplayName: "Factory / Claude Sonnet 5", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 1000000, MaxCompletionTokens: 64000, Thinking: claudeAdaptiveThinking},
+	{ID: "claude-opus-4-8", DisplayName: "Factory / Claude Opus 4.8", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeAdaptiveThinking},
+	{ID: "claude-opus-4-7", DisplayName: "Factory / Claude Opus 4.7", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeAdaptiveThinking},
 	{ID: "claude-opus-4-6", DisplayName: "Factory / Claude Opus 4.6", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
 	{ID: "claude-sonnet-4-6", DisplayName: "Factory / Claude Sonnet 4.6", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
 	{ID: "claude-opus-4-5-20251101", DisplayName: "Factory / Claude Opus 4.5", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
 	{ID: "claude-sonnet-4-5-20250929", DisplayName: "Factory / Claude Sonnet 4.5", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
 	{ID: "claude-haiku-4-5-20251001", DisplayName: "Factory / Claude Haiku 4.5", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
-	{ID: "claude-fable-5.2", DisplayName: "Factory / Claude Fable 5.2", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
-	{ID: "claude-fable-5.1", DisplayName: "Factory / Claude Fable 5.1", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
-	{ID: "claude-fable-5", DisplayName: "Factory / Claude Fable 5", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeThinking},
+	{ID: "claude-fable-5.2", DisplayName: "Factory / Claude Fable 5.2", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeAdaptiveNoZeroThinking},
+	{ID: "claude-fable-5.1", DisplayName: "Factory / Claude Fable 5.1", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeAdaptiveNoZeroThinking},
+	{ID: "claude-fable-5", DisplayName: "Factory / Claude Fable 5", OwnedBy: "anthropic", APIProvider: "anthropic", ContextLength: 200000, MaxCompletionTokens: 64000, Thinking: claudeAdaptiveNoZeroThinking},
 }
 
 var responsesModels = []modelSpec{
