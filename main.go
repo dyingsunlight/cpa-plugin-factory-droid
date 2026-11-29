@@ -71,7 +71,7 @@ import (
 // pluginFlavor and pluginVersion are injected at build time via -ldflags.
 var (
 	pluginFlavor  = "anthropic"
-	pluginVersion = "0.3.1"
+	pluginVersion = "0.3.2"
 )
 
 const (

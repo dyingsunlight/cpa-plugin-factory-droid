@@ -24,25 +24,33 @@ func TestBuildQuotaFetchResponseLabels(t *testing.T) {
 	if len(groups) != 2 {
 		t.Fatalf("groups = %d", len(groups))
 	}
-	wantLabels := []string{"5-hour", "Weekly", "Monthly"}
 	wantWindows := []string{"5h", "weekly", "monthly"}
-	for _, g := range groups {
+	wantStandardDesc := []string{"5-hour", "Weekly", "Monthly"}
+	wantCoreDesc := []string{"5-hour (not started)", "Weekly", "Monthly"}
+	for gi, g := range groups {
 		buckets := g["buckets"].([]map[string]any)
 		if len(buckets) != 3 {
 			t.Fatalf("%v buckets = %d", g["displayName"], len(buckets))
 		}
+		wantDesc := wantStandardDesc
+		if gi == 1 {
+			wantDesc = wantCoreDesc
+		}
 		for i, b := range buckets {
-			if b["displayName"] != wantLabels[i] || b["window"] != wantWindows[i] {
+			if b["window"] != wantWindows[i] || b["description"] != wantDesc[i] {
 				t.Fatalf("%v bucket %d = %v", g["displayName"], i, b)
 			}
 		}
 	}
-	if groups[1]["description"] != "Overage preference: Droid Core" {
-		t.Fatalf("core description = %v", groups[1]["description"])
+	if groups[0]["displayName"] != "Standard" {
+		t.Fatalf("standard displayName = %v", groups[0]["displayName"])
+	}
+	if groups[1]["displayName"] != "Droid Core (Overage: Droid Core)" {
+		t.Fatalf("core displayName = %v", groups[1]["displayName"])
 	}
 	core5h := groups[1]["buckets"].([]map[string]any)[0]
-	if _, ok := core5h["resetTime"]; ok || core5h["description"] != "0% used (window not started)" {
-		t.Fatalf("core 5h = %v", core5h)
+	if _, ok := core5h["resetTime"]; ok {
+		t.Fatalf("core 5h unexpectedly has resetTime = %v", core5h)
 	}
 	if std := groups[0]["buckets"].([]map[string]any)[2]; std["remainingFraction"] != 0.67 {
 		t.Fatalf("standard monthly remaining = %v", std["remainingFraction"])

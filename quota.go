@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"math"
 	"net/http"
 	"strings"
@@ -83,7 +82,8 @@ func handleQuotaReset() ([]byte, bool) {
 
 func buildQuotaFetchResponse(limits *factoryBillingLimits) map[string]any {
 	// The management panel shows tierName before plan, so both carry the
-	// subscription state; the overage preference goes into the Droid Core group.
+	// subscription state; overage preference goes into Droid Core's displayName
+	// because pluginapi.QuotaGroup only preserves displayName and buckets.
 	plan := "Inactive"
 	if limits != nil && limits.HasActiveSubscription {
 		plan = "Factory Subscription"
@@ -128,14 +128,14 @@ func buildQuotaFetchResponse(limits *factoryBillingLimits) map[string]any {
 			})
 		}
 		if coreBuckets := buildLimitTierBuckets(limits.Limits.Core); len(coreBuckets) > 0 {
-			core := map[string]any{
-				"displayName": "Droid Core",
-				"buckets":     coreBuckets,
-			}
+			coreName := "Droid Core"
 			if overage != "" {
-				core["description"] = "Overage preference: " + overage
+				coreName = "Droid Core (Overage: " + overage + ")"
 			}
-			groups = append(groups, core)
+			groups = append(groups, map[string]any{
+				"displayName": coreName,
+				"buckets":     coreBuckets,
+			})
 		}
 	}
 	resp["groups"] = groups
@@ -146,8 +146,10 @@ func buildLimitTierBuckets(tier *factoryLimitTier) []map[string]any {
 	if tier == nil {
 		return nil
 	}
-	// window uses the keys the panel recognizes for ordering; displayName is the
-	// row label (the panel falls back to description, then window, without it).
+	// pluginapi.QuotaBucket only preserves window, remainingFraction, resetTime,
+	// and description (not displayName). The management panel uses window for
+	// ordering (5h, weekly, monthly) and falls back to description for the row
+	// label while displaying the remaining percentage beside it.
 	type namedWindow struct {
 		window string
 		label  string
@@ -165,14 +167,13 @@ func buildLimitTierBuckets(tier *factoryLimitTier) []map[string]any {
 		}
 		used := math.Max(0, math.Min(100, item.win.UsedPercent))
 		remaining := math.Round((100.0-used)*100) / 10000.0
-		description := fmt.Sprintf("%.0f%% used", used)
+		description := item.label
 		reset := strings.TrimSpace(item.win.WindowEnd)
 		if reset == "" {
-			description += " (window not started)"
+			description += " (not started)"
 		}
 		bucket := map[string]any{
 			"window":            item.window,
-			"displayName":       item.label,
 			"remainingFraction": remaining,
 			"description":       description,
 		}
