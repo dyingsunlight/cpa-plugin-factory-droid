@@ -25,6 +25,7 @@ jobs:
           rm -rf /var/lib/apt/lists/*
 
       - name: Build and package linux/amd64 and linux/arm64
+        shell: bash
         run: |
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
