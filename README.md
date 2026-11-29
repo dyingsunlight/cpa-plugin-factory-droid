@@ -1,10 +1,12 @@
 # cpa-plugin-factory-droid
-
 简体中文 | [English](./README_EN.md)
 
-面向 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) 的 **Factory Droid** 插件，单个插件即可接入 Factory Droid 订阅账号或 API Key，通过标准的 OpenAI（`/v1/chat/completions`、`/v1/responses`）、Anthropic（`/v1/messages`）和 Gemini（`/v1beta/...`）接口调用全部 `factory/*` 模型，并原生支持管理面板的 **OAuth 登录**与**额度查询**。
+面向 [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) 的 **Factory Droid** 插件。 
+插件的请求适配与客户端兼容方式参考自 [magpie 的 Factory 插件实现](https://github.com/magpie-community/plugins/tree/main/packages/factory)。
 
-提供 Linux / macOS / Windows 的 `amd64` 与 `arm64` 预编译产物，支持 Claude Code、Codex CLI、OpenAI / Anthropic / Gemini 等常见客户端。
+## 介绍
+个人体感 Factory Droid 提供的 Opus 额度似乎是第三方较高的，但是官方对于 IP 过滤有自己的敏感肌，如果登录或者请求失败请先检测 IP 和日志。
+
 
 ## 如何使用
 
@@ -21,8 +23,6 @@ plugins:
 ```
 
 打开 CLIProxyAPI 管理面板 → **插件** → **插件商店**，安装 **`factory-droid`** 即可。
-
-> 如果此前安装过旧版拆分的 `factory-anthropic` / `factory-responses` / `factory-chat`，卸载旧插件后直接安装 `factory-droid` 即可，已有认证文件会自动沿用，无需重新登录。
 
 ### 2. 登录与查看额度
 
@@ -48,9 +48,8 @@ plugins:
 
 完整模型列表可在客户端请求 `/v1/models` 或在管理面板点击卡片的「模型」查看。
 
-## 实现参考
 
-本插件的请求适配与客户端兼容方式参考自 [magpie 的 Factory 插件实现](https://github.com/magpie-community/plugins/tree/main/packages/factory)，跨协议转换直接复用 CLIProxyAPI 官方公开的 `sdk/translator/builtin`。
+你也可以自定义添加别名，实现无缝的对接 Claude Code 等工具（只替换端点和 API Key）
 
 ## 风险提示
 

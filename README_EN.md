@@ -1,10 +1,12 @@
 # cpa-plugin-factory-droid
-
 [简体中文](./README.md) | English
 
-A unified **Factory Droid** plugin for [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI). It exposes Factory Droid subscriptions and API keys through standard OpenAI (`/v1/chat/completions`, `/v1/responses`), Anthropic (`/v1/messages`), and Gemini (`/v1beta/...`) endpoints under a single plugin and a single credential card, with native **OAuth Login** and **Quota Management** support in the management panel.
+A **Factory Droid** plugin for [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI).
+Client request adaptation and compatibility are modeled after [magpie's Factory plugin](https://github.com/magpie-community/plugins/tree/main/packages/factory).
 
-Prebuilt binaries are published for `amd64` and `arm64` across Linux, macOS, and Windows, and work with clients such as Claude Code, Codex CLI, and standard OpenAI / Anthropic / Gemini SDKs.
+## Overview
+
+From personal experience, Factory Droid seems to offer a relatively generous Opus quota compared to other third-party providers. However, Factory is quite strict with IP filtering—if sign-in or requests fail, check your IP and logs first.
 
 ## Usage
 
@@ -21,8 +23,6 @@ plugins:
 ```
 
 Open CLIProxyAPI Management Panel → **Plugins** → **Plugin Store**, then install **`factory-droid`**.
-
-> If you previously installed the legacy split plugins (`factory-anthropic` / `factory-responses` / `factory-chat`), uninstall them first and install `factory-droid`. Existing auth files are reused automatically with no need to sign in again.
 
 ### 2. Sign In & View Quota
 
@@ -48,9 +48,7 @@ All models use the `factory/` prefix to avoid colliding with native providers, f
 
 Query `/v1/models` or click **Models** on the credential card in the management panel for the full list.
 
-## Reference
-
-Client request adaptation and compatibility are modeled after [magpie's Factory plugin](https://github.com/magpie-community/plugins/tree/main/packages/factory). Cross-protocol translation reuses CLIProxyAPI's public `sdk/translator/builtin` package.
+You can also add custom model aliases for seamless integration with tools like Claude Code (replacing only the endpoint and API key).
 
 ## Risks & Disclaimer
 
