@@ -70,7 +70,7 @@ import (
 
 // pluginVersion is injected at build time via -ldflags.
 var (
-	pluginVersion = "0.4.0"
+	pluginVersion = "0.4.1"
 )
 
 const (

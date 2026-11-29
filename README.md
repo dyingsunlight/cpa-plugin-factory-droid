@@ -111,4 +111,4 @@ chmod +x build.sh
 ./build.sh ./dist
 ```
 
-Prebuilt releases for `linux/amd64` (Debian Bookworm glibc 2.36+), `linux/arm64`, `darwin/arm64`, and `darwin/amd64` are published automatically on `v*` git tags via GitHub Actions.
+Prebuilt releases for `linux/amd64`, `linux/arm64` (Debian Bookworm glibc 2.36+), `darwin/amd64`, `darwin/arm64`, `windows/amd64`, and `windows/arm64` are published automatically on `v*` git tags via GitHub Actions.
