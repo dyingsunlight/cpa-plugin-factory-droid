@@ -7,6 +7,17 @@
 ## 介绍
 个人体感 Factory Droid 提供的 Opus 额度似乎是第三方较高的，但是官方对于 IP 过滤有自己的敏感肌，如果登录或者请求失败请先检测 IP 和日志。
 
+### 额度测算
+
+Factory Droid $20 额度：
+- 5h 限额大致为 $20
+- 1w 限额大致为 $60
+- 1m 限额大致为 $240
+
+Devin $20 额度：
+- 1d 限额大致为 $15
+- 1w 限额大致为 $30
+- 1m 限额大致为 $120
 
 ## 如何使用
 
@@ -60,3 +71,7 @@ plugins:
 ## 许可证
 
 [MIT](./LICENSE)
+
+## Community Links
+
+[linux.do](https://linux.do)

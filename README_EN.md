@@ -8,6 +8,18 @@ Client request adaptation and compatibility are modeled after [magpie's Factory 
 
 From personal experience, Factory Droid seems to offer a relatively generous Opus quota compared to other third-party providers. However, Factory is quite strict with IP filtering—if sign-in or requests fail, check your IP and logs first.
 
+### Quota Estimates
+
+Factory Droid $20 plan:
+- 5h limit: ~$20
+- 1w limit: ~$60
+- 1m limit: ~$240
+
+Devin $20 plan:
+- 1d limit: ~$15
+- 1w limit: ~$30
+- 1m limit: ~$120
+
 ## Usage
 
 ### 1. Install via Plugin Store
@@ -59,3 +71,7 @@ You can also add custom model aliases for seamless integration with tools like C
 ## License
 
 [MIT](./LICENSE)
+
+## Community Links
+
+[linux.do](https://linux.do)
